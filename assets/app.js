@@ -64,6 +64,9 @@ const val = (id) => document.getElementById(id)?.value?.trim() ?? '';
 
 const ICONS = {
   cheque: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h7M6 14h4M15 14h4"/>',
+  envelope: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+  staff: '<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M9 12h6M9 16h4"/>',
+  admin: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
   layout: '<path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/>',
   reports: '<path d="M3 3v18h18"/><path d="M8 17V11M13 17V7M18 17v-4"/>',
   backup: '<path d="M21 8v13H3V8"/><path d="M1 3h22v5H1zM10 12h4"/>',
@@ -119,12 +122,21 @@ function renderNav() {
   const inSys = (k) => ROUTES[k].sys === S.system || ROUTES[k].sys === 'both';
   const staff = Object.keys(ROUTES).filter((k) => inSys(k) && ROUTES[k].group === 'staff');
   const admin = Object.keys(ROUTES).filter((k) => inSys(k) && ROUTES[k].group === 'admin');
-  $('#nav').innerHTML = `<div class="nav-group">งานเจ้าหน้าที่</div>${staff.map(link).join('')}`
-    + (isAdmin() ? `<div class="nav-group">ผู้ดูแลระบบ</div>${admin.map(link).join('')}` : '');
+  const section = (ico, label, keys) => `<div class="nav-section"><div class="nav-head">${icon(ico)}<span>${label}</span></div><div class="nav-panel">${keys.map(link).join('')}</div></div>`;
+  $('#nav').innerHTML = section('staff', 'งานเจ้าหน้าที่', staff) + (isAdmin() ? section('admin', 'ผู้ดูแลระบบ', admin) : '');
   $('#brand-title').textContent = SYSTEMS[S.system].name;
+  $('#brand-en').textContent = SYSTEMS[S.system].en;
   $('#brand-icon').innerHTML = S.system === 'cheque' ? `<span class="brand-svg">${SYS_ICON.cheque}</span>` : '<img src="assets/logo.png" alt="">';
+  $('#sys-current').textContent = SYSTEMS[S.system].name.replace(/^ระบบ/, '');
+  $('#page-sys').textContent = SYSTEMS[S.system].name;
+  $('#foot-sys').textContent = SYSTEMS[S.system].name;
   $$('[data-action="switch-system"]').forEach((b) => b.classList.toggle('hidden', allowedSystems().length < 2));
   document.title = `${SYSTEMS[S.system].name} | ${SYSTEMS[S.system].en}`;
+}
+
+function closeUserMenu() {
+  const m = document.getElementById('user-menu');
+  if (m?.classList.contains('open')) { m.classList.remove('open'); $('#user-btn').setAttribute('aria-expanded', 'false'); }
 }
 
 async function route() {
@@ -135,6 +147,7 @@ async function route() {
   $('#page-title').textContent = ROUTES[key].title;
   $('#topbar-right').innerHTML = '';
   $('#sidebar').classList.remove('open');
+  closeUserMenu();
   const old = view(); old.replaceWith(old.cloneNode(false)); // drop listeners from the previous page
   view().innerHTML = '<div class="empty"><div class="spinner" style="margin:auto"></div></div>';
   try { await ROUTES[key].render(); } catch (e) { console.error(e); view().innerHTML = `<div class="card empty">โหลดข้อมูลไม่สำเร็จ: ${esc(thaiError(e))}</div>`; }
@@ -148,17 +161,21 @@ async function chooseSystem(cancellable = false) {
     grow: 'fullscreen', showConfirmButton: false, showCloseButton: cancellable, allowOutsideClick: false, allowEscapeKey: cancellable,
     customClass: { popup: 'sys-popup' },
     html: `<div class="sys-choose">
-      <img src="assets/logo.png" alt="" class="sys-logo">
-      <h2>สวัสดี ${esc(S.profile.full_name || S.profile.email)}</h2>
-      <p>กรุณาเลือกระบบที่ต้องการใช้งาน</p>
-      <div class="sys-cards">${list.map((k) => `
-        <button type="button" class="sys-card${S.system === k ? ' current' : ''}" data-sys="${k}">
-          <span class="sys-icon">${SYS_ICON[k]}</span>
-          <b>${SYSTEMS[k].name}</b><small>${SYSTEMS[k].en}</small>
+      <div class="sys-brand"><img src="assets/logo.png" alt="">
+        <div><div class="sys-brand-th">สวัสดี ${esc(S.profile.full_name || S.profile.email)}</div>
+        <div class="sys-brand-sub">กรุณาเลือกระบบงานที่ต้องการใช้งาน${S.settings.org_name ? ` · ${esc(S.settings.org_name)}` : ''}</div></div></div>
+      <div class="sys-grid">${list.map((k) => {
+        const here = cancellable && S.system === k;
+        return `
+        <button type="button" class="sys-card${here ? ' current' : ''}" data-sys="${k}">
+          ${here ? '<span class="sys-here">ระบบที่ใช้งานอยู่</span>' : ''}
+          <span class="sys-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg></span>
+          <span class="sys-th">${SYSTEMS[k].name}</span><span class="sys-en">${SYSTEMS[k].en}</span>
           <span class="sys-desc">${SYSTEMS[k].desc}</span>
-          <span class="sys-go">${S.system === k ? 'กำลังใช้งานอยู่' : 'เข้าสู่ระบบนี้ →'}</span>
-        </button>`).join('')}</div>
-      <p class="sys-hint">เปลี่ยนระบบได้ตลอดเวลาด้วยปุ่ม <b>⇄ สลับระบบ</b></p></div>`,
+          <span class="sys-go">${here ? '✓ กำลังใช้งานระบบนี้' : 'เข้าสู่ระบบงาน →'}</span>
+        </button>`;
+      }).join('')}</div>
+      <p class="sys-hint">เปลี่ยนระบบได้ตลอดเวลาด้วยปุ่ม <b>ระบบงาน</b> ที่แถบด้านบน</p></div>`,
     didOpen: (p) => { p.querySelectorAll('[data-sys]').forEach((b) => b.addEventListener('click', () => { chosen = b.dataset.sys; Swal.close(); })); },
   });
   return chosen;
@@ -332,9 +349,15 @@ async function enterApp(session, fromLogin = false) {
     return show('#pending-screen');
   }
   await loadRefs();
-  $('#me-name').textContent = prof.full_name || prof.email;
+  const meName = prof.full_name || prof.email;
+  $('#me-name').textContent = meName;
+  $('#me-full').textContent = meName;
+  $('#me-email').textContent = prof.email || '';
+  $('#me-avatar').textContent = (meName.replace(/^(นาย|นางสาว|นาง|น\.ส\.)\s*/, '').trim()[0] || '?').toUpperCase();
+  $('#me-role-text').textContent = isAdmin() ? 'ผู้ดูแลระบบ' : 'เจ้าหน้าที่';
   $('#me-role').innerHTML = isAdmin() ? '<span class="badge b-admin">ผู้ดูแลระบบ</span>' : '<span class="badge b-staff">เจ้าหน้าที่</span>';
   $('#brand-org').textContent = S.settings.org_name || '';
+  $('#foot-org').textContent = S.settings.org_name ? `· ${S.settings.org_name}` : '';
   let sys = null;
   if (!fromLogin) { try { sys = sessionStorage.getItem(SYS_KEY); } catch { /* ignore */ } }
   if (!list.includes(sys)) sys = null;
@@ -394,7 +417,7 @@ $('#link-register').addEventListener('click', async (e) => {
       <label class="full">อีเมล<input id="r-email" type="email"></label>
       <label>รหัสผ่าน<input id="r-pass" type="password"></label>
       <label>ยืนยันรหัสผ่าน<input id="r-pass2" type="password"></label>
-      <p class="full muted" style="margin:0;font-size:18px">ผู้ใช้คนแรกของระบบจะเป็นผู้ดูแลระบบโดยอัตโนมัติ ผู้ใช้ถัดไปต้องรอผู้ดูแลอนุมัติ</p></div>`,
+      <p class="full muted" style="margin:0;font-size:14px">ผู้ใช้คนแรกของระบบจะเป็นผู้ดูแลระบบโดยอัตโนมัติ ผู้ใช้ถัดไปต้องรอผู้ดูแลอนุมัติ</p></div>`,
     showCancelButton: true, confirmButtonText: 'ส่งคำขอ', cancelButtonText: 'ยกเลิก', reverseButtons: true, focusConfirm: false,
     preConfirm: () => {
       const d = { name: val('r-name'), email: val('r-email'), pass: $('#r-pass').value, pass2: $('#r-pass2').value };
@@ -417,12 +440,18 @@ $('#link-register').addEventListener('click', async (e) => {
 
 document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-action="logout"]')) {
+    closeUserMenu();
     if (await ask('ออกจากระบบ?', 'ต้องการออกจากระบบใช่หรือไม่', { icon: 'warning', confirmButtonText: 'ออกจากระบบ' })) await logout();
   }
   if (e.target.closest('#menu-btn')) $('#sidebar').classList.toggle('open');
-  if (e.target.closest('#me-name')) changeMyPassword();
-  if (e.target.closest('[data-action="switch-system"]')) switchSystem();
+  if (e.target.closest('#user-btn')) {
+    const m = $('#user-menu'); m.classList.toggle('open'); $('#user-btn').setAttribute('aria-expanded', String(m.classList.contains('open')));
+  } else if (!e.target.closest('.user-drop')) closeUserMenu();
+  if (e.target.closest('#brand-home')) { e.preventDefault(); location.hash = SYSTEMS[S.system].home(); }
+  if (e.target.closest('[data-action="change-password"]')) { closeUserMenu(); changeMyPassword(); }
+  if (e.target.closest('[data-action="switch-system"]')) { closeUserMenu(); switchSystem(); }
 });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeUserMenu(); });
 window.addEventListener('hashchange', () => { if (S.profile) route(); });
 
 // =====================================================================
@@ -439,7 +468,7 @@ async function viewIssue() {
       <div class="card-head"><h3><span class="step">1</span>เลือกผู้รับ</h3>
         <button class="btn btn-sm" id="new-cus">+ เพิ่มผู้รับใหม่</button></div>
       <input id="cus-q" placeholder="ค้นหา ชื่อ / ตำแหน่ง / หน่วยงาน / ที่อยู่ / รหัสผู้รับ" autocomplete="off">
-      <p class="muted" style="font-size:18px;margin:8px 0 10px">คลิกรายการเพื่อเพิ่มเข้ารายการออกเลข เลือกได้หลายรายการ ระบบจะออกเลขเรียงตามลำดับ</p>
+      <p class="muted" style="font-size:14px;margin:8px 0 10px">คลิกรายการเพื่อเพิ่มเข้ารายการออกเลข เลือกได้หลายรายการ ระบบจะออกเลขเรียงตามลำดับ</p>
       <div class="pick-list" id="cus-results"><div class="empty">กำลังโหลด...</div></div>
     </div>
     <div class="card">
@@ -521,7 +550,7 @@ function nextNumberOf(book) {
 function renderBasket() {
   const ol = $('#basket'); if (!ol) return;
   ol.innerHTML = S.basket.length ? S.basket.map((c, i) => `
-    <li><div class="grow"><b>${esc(fullName(c))}</b><div class="muted" style="font-size:18px">${esc(areaLine(c.amphur, provName(c.province_id)))} ${esc(c.postcode || '')}</div></div>
+    <li><div class="grow"><b>${esc(fullName(c))}</b><div class="muted" style="font-size:14px">${esc(areaLine(c.amphur, provName(c.province_id)))} ${esc(c.postcode || '')}</div></div>
       <button class="btn btn-sm btn-icon" data-i="${i}" data-a="up" title="เลื่อนขึ้น">↑</button>
       <button class="btn btn-sm btn-icon" data-i="${i}" data-a="down" title="เลื่อนลง">↓</button>
       <button class="btn btn-sm btn-icon btn-danger" data-i="${i}" data-a="del" title="นำออก">✕</button></li>`).join('')
@@ -694,12 +723,12 @@ async function viewRegister() {
       <tr data-id="${r.id}" class="${r.status === 'cancelled' ? 'cancelled' : ''}${R.selected.has(r.id) ? ' selected' : ''}">
         <td class="no-strike"><input type="checkbox" ${R.selected.has(r.id) ? 'checked' : ''} ${r.status === 'cancelled' ? 'disabled' : ''}></td>
         <td class="num">${esc(r.doc_number)}${r.urgency !== 'ปกติ' ? ` <span class="badge b-urgent">${esc(r.urgency)}</span>` : ''}</td>
-        <td>${fmtDate(r.created_at)}<div class="muted" style="font-size:17px">${fmtTime(r.created_at)}</div></td>
-        <td><b>${esc(r.recipient_name)}</b><div class="muted" style="font-size:18px">${esc(areaLine(r.recipient_amphur, r.recipient_province))} ${esc(r.recipient_postcode || '')}</div></td>
-        <td>${esc(r.subject || '')}${r.cancel_reason ? `<div class="muted" style="font-size:17px">เหตุผลยกเลิก: ${esc(r.cancel_reason)}</div>` : ''}</td>
+        <td>${fmtDate(r.created_at)}<div class="muted" style="font-size:13px">${fmtTime(r.created_at)}</div></td>
+        <td><b>${esc(r.recipient_name)}</b><div class="muted" style="font-size:14px">${esc(areaLine(r.recipient_amphur, r.recipient_province))} ${esc(r.recipient_postcode || '')}</div></td>
+        <td>${esc(r.subject || '')}${r.cancel_reason ? `<div class="muted" style="font-size:13px">เหตุผลยกเลิก: ${esc(r.cancel_reason)}</div>` : ''}</td>
         <td><span class="badge b-${r.envelope}">${ENVELOPES[r.envelope].label}</span></td>
         <td class="no-strike">${statusBadge(r)}</td>
-        <td style="font-size:18px">${esc(r.created_by_name || '')}</td>
+        <td style="font-size:14px">${esc(r.created_by_name || '')}</td>
         <td class="actions no-strike">${r.status !== 'cancelled' ? `
           <button class="btn btn-sm btn-icon" data-act="print" title="พิมพ์ซองนี้">🖨️</button>
           <button class="btn btn-sm btn-icon" data-act="edit" title="แก้ไขชื่อ/ที่อยู่บนซอง">✎</button>
@@ -766,7 +795,7 @@ async function editLetter(r) {
       <label>รหัสไปรษณีย์<input id="e-postcode" value="${esc(r.recipient_postcode || '')}" maxlength="5"></label>
       <label>ชั้นความเร็ว<select id="e-urgency">${URGENCY.map((u) => opt(u, u, r.urgency)).join('')}</select></label>
       <label class="full">เรื่อง<input id="e-subject" value="${esc(r.subject || '')}"></label>
-      <p class="full muted" style="margin:0;font-size:18px">แก้ไขเฉพาะข้อมูลบนซองฉบับนี้ (ไม่กระทบข้อมูลผู้รับหลัก) เลขที่หนังสือไม่เปลี่ยน</p></div>`,
+      <p class="full muted" style="margin:0;font-size:14px">แก้ไขเฉพาะข้อมูลบนซองฉบับนี้ (ไม่กระทบข้อมูลผู้รับหลัก) เลขที่หนังสือไม่เปลี่ยน</p></div>`,
     showCancelButton: true, confirmButtonText: 'บันทึก', cancelButtonText: 'ยกเลิก', reverseButtons: true,
     preConfirm: () => {
       const d = {
@@ -839,7 +868,7 @@ async function printLetters(rows, type, settings = S.settings, { markPrinted = t
   const env = ENVELOPES[type];
   const res = await Swal.fire({
     icon: 'question', title: 'พิมพ์ซองเรียบร้อยหรือไม่?',
-    html: `${rows.length} ซอง · ${env.label} ${env.size}<br><span class="muted" style="font-size:19px">กด "พิมพ์เรียบร้อย" เพื่อบันทึกสถานะเป็น "พิมพ์แล้ว"</span>`,
+    html: `${rows.length} ซอง · ${env.label} ${env.size}<br><span class="muted" style="font-size:14px">กด "พิมพ์เรียบร้อย" เพื่อบันทึกสถานะเป็น "พิมพ์แล้ว"</span>`,
     showCancelButton: true, confirmButtonText: 'พิมพ์เรียบร้อย', cancelButtonText: 'ยังไม่ได้พิมพ์', reverseButtons: true,
   });
   if (!res.isConfirmed) return;
@@ -903,7 +932,7 @@ function directPrintGuide() {
   const app = location.href.split('#')[0];
   Swal.fire({
     title: 'พิมพ์ซองตรงไปที่เครื่องพิมพ์ทันที', width: 760, confirmButtonText: 'เข้าใจแล้ว',
-    html: `<div style="font-size:19px;line-height:1.5">
+    html: `<div style="font-size:14px;line-height:1.5">
       <p style="margin-top:0">เบราว์เซอร์จะเปิดหน้าต่างพิมพ์เสมอเพื่อความปลอดภัย ถ้าต้องการให้กด "พิมพ์" แล้ว<b>ออกเครื่องพิมพ์ทันที</b> (ไม่ผ่าน PDF Printer ไม่มีหัว/ท้ายกระดาษ) ให้ตั้งค่าครั้งเดียวที่เครื่องนี้:</p>
       <ol style="padding-left:22px;margin:0">
         <li><b>ตั้งเครื่องพิมพ์ซองเป็นเครื่องหลัก (Default)</b> — Windows: Settings → Bluetooth &amp; devices → Printers → เลือกเครื่อง → Set as default (ปิด "Let Windows manage my default printer")</li>
@@ -1060,7 +1089,7 @@ async function bookForm(b) {
       <label>เลขถัดไป<input id="k-next" type="number" min="1" value="${b.next_no}"></label>
       <label class="full" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="k-reset" ${b.auto_reset ? 'checked' : ''}> เริ่มเลข 1 ใหม่อัตโนมัติเมื่อขึ้นปี พ.ศ. ใหม่</label>
       <label class="full" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="k-active" ${b.active ? 'checked' : ''}> เปิดใช้งาน</label>
-      <p class="full muted" style="margin:0;font-size:18px">ตัวอย่างเลขที่: <b id="k-demo"></b> · ระบบป้องกันเลขซ้ำอัตโนมัติ</p></div>`,
+      <p class="full muted" style="margin:0;font-size:14px">ตัวอย่างเลขที่: <b id="k-demo"></b> · ระบบป้องกันเลขซ้ำอัตโนมัติ</p></div>`,
     showCancelButton: true, confirmButtonText: 'บันทึก', cancelButtonText: 'ยกเลิก', reverseButtons: true,
     didOpen: () => { const f = () => { $('#k-demo').textContent = `ที่ ${val('k-prefix')}/${val('k-next')}`; }; ['k-prefix', 'k-next'].forEach((i) => $('#' + i).addEventListener('input', f)); f(); },
     preConfirm: () => {
@@ -1099,7 +1128,7 @@ async function viewUsers() {
         <label style="display:flex;gap:6px;align-items:center;color:var(--text);margin:0"><input type="checkbox" data-f="perm_cheque" ${u.perm_cheque ? 'checked' : ''}> 🧾 ระบบพิมพ์เช็ค</label>`}</td>
       <td><label style="display:flex;gap:6px;align-items:center;color:var(--text)"><input type="checkbox" data-f="active" ${u.active ? 'checked' : ''} ${me ? 'disabled' : ''}> ${u.active ? 'ใช้งานได้' : '<span class="badge b-issued">รออนุมัติ / ปิด</span>'}</label></td>
       <td style="white-space:nowrap">${a?.last_sign_in_at ? `${fmtDate(a.last_sign_in_at)} ${fmtTime(a.last_sign_in_at)}` : '<span class="muted">ยังไม่เคย</span>'}</td></tr>`; }).join('')}</tbody></table></div>
-    <p class="muted" style="font-size:18px;margin-bottom:0">ผู้ดูแลระบบใช้ได้ทั้ง 2 ระบบเสมอ · ผู้ใช้ที่ได้สิทธิ์ทั้ง 2 ระบบ จะเห็นหน้าต่างเลือกระบบหลังเข้าสู่ระบบ · อนุมัติแล้วเข้าสู่ระบบได้ทันที · ผู้ใช้ลืมรหัสผ่าน: กด 🔑 ตั้งรหัสผ่านใหม่ · ปิดใช้งาน = ติ๊ก "ใช้งานได้" ออก</p></div>`;
+    <p class="muted" style="font-size:14px;margin-bottom:0">ผู้ดูแลระบบใช้ได้ทั้ง 2 ระบบเสมอ · ผู้ใช้ที่ได้สิทธิ์ทั้ง 2 ระบบ จะเห็นหน้าต่างเลือกระบบหลังเข้าสู่ระบบ · อนุมัติแล้วเข้าสู่ระบบได้ทันที · ผู้ใช้ลืมรหัสผ่าน: กด 🔑 ตั้งรหัสผ่านใหม่ · ปิดใช้งาน = ติ๊ก "ใช้งานได้" ออก</p></div>`;
   view().addEventListener('change', async (e) => {
     const f = e.target.dataset.f; if (!f) return;
     const id = e.target.closest('tr').dataset.id;
@@ -1129,7 +1158,7 @@ async function addUser() {
       <label class="full">อีเมล (ใช้เข้าสู่ระบบ)<input id="n-email" type="email"></label>
       <label>รหัสผ่านเริ่มต้น<input id="n-pass" type="text" value="${Math.random().toString(36).slice(2, 10)}"></label>
       <label>บทบาท<select id="n-role">${opt('staff', 'เจ้าหน้าที่')}${opt('admin', 'ผู้ดูแลระบบ')}</select></label>
-      <div class="full" id="n-perms"><span class="muted" style="font-size:18px">สิทธิ์ใช้งานระบบ (เลือกอย่างน้อย 1)</span>
+      <div class="full" id="n-perms"><span class="muted" style="font-size:14px">สิทธิ์ใช้งานระบบ (เลือกอย่างน้อย 1)</span>
         <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="n-env" checked> ✉️ ระบบพิมพ์ซองจดหมาย</label>
         <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="n-chq"> 🧾 ระบบพิมพ์เช็ค</label></div></div>`,
     didOpen: () => { const t = () => { $('#n-perms').style.display = val('n-role') === 'admin' ? 'none' : ''; }; $('#n-role').addEventListener('change', t); t(); },
@@ -1204,7 +1233,7 @@ async function masterPostcodes() {
     const t = clean(st.q);
     if (t) qb = qb.or(`tumbon.ilike.%${t}%,amphur.ilike.%${t}%,province.ilike.%${t}%,postcode.ilike.${t}%`);
     const { data, count } = await mustCount(qb.order('postcode').order('id').range(st.page * st.size, st.page * st.size + st.size - 1));
-    $('#p-body').innerHTML = data.map((p) => `<tr data-id="${p.id}"><td class="num">${esc(p.postcode)}</td><td>${esc(p.tumbon)}</td><td>${esc(p.amphur)}</td><td>${esc(p.province)}</td><td style="font-size:18px;max-width:320px">${esc(p.note || '')}</td>
+    $('#p-body').innerHTML = data.map((p) => `<tr data-id="${p.id}"><td class="num">${esc(p.postcode)}</td><td>${esc(p.tumbon)}</td><td>${esc(p.amphur)}</td><td>${esc(p.province)}</td><td style="font-size:14px;max-width:320px">${esc(p.note || '')}</td>
       <td class="actions"><button class="btn btn-sm" data-act="edit">แก้ไข</button><button class="btn btn-sm btn-danger" data-act="del">ลบ</button></td></tr>`).join('') || '<tr><td colspan="6" class="empty">ไม่พบข้อมูล</td></tr>';
     $('#p-body')._rows = data;
     pager('#p-pager', st, count, load);
@@ -1261,7 +1290,7 @@ async function viewSettings() {
       <div class="card"><div class="card-head"><h3>ตราสัญลักษณ์และช่องค่าฝากส่ง</h3></div>
         <div class="form-grid">
           <div class="full" style="display:flex;gap:14px;align-items:center">
-            <div id="s-emblem-prev" style="width:70px;height:70px;border:1px dashed var(--line);border-radius:10px;display:grid;place-items:center;overflow:hidden">${s.emblem_url ? `<img src="${esc(s.emblem_url)}" style="max-width:100%;max-height:100%">` : '<span class="muted" style="font-size:17px">ไม่มี</span>'}</div>
+            <div id="s-emblem-prev" style="width:70px;height:70px;border:1px dashed var(--line);border-radius:10px;display:grid;place-items:center;overflow:hidden">${s.emblem_url ? `<img src="${esc(s.emblem_url)}" style="max-width:100%;max-height:100%">` : '<span class="muted" style="font-size:13px">ไม่มี</span>'}</div>
             <div style="flex:1"><label>อัปโหลดตราสัญลักษณ์ (เช่น ตราครุฑ) PNG/JPG<input type="file" id="s-emblem" accept="image/*"></label>
               <div style="display:flex;gap:14px;margin-top:6px"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="s-show_emblem" ${s.show_emblem !== false ? 'checked' : ''}> แสดงบนซอง</label>
               <button class="btn btn-sm btn-ghost" id="s-emblem-clear" type="button">ลบรูป</button></div></div>
@@ -1303,11 +1332,11 @@ async function viewSettings() {
     s.emblem_url = await shrinkImage(file, 400);
     $('#s-emblem-prev').innerHTML = `<img src="${s.emblem_url}" style="max-width:100%;max-height:100%">`; refresh();
   });
-  $('#s-emblem-clear').addEventListener('click', () => { s.emblem_url = null; $('#s-emblem-prev').innerHTML = '<span class="muted" style="font-size:17px">ไม่มี</span>'; refresh(); });
+  $('#s-emblem-clear').addEventListener('click', () => { s.emblem_url = null; $('#s-emblem-prev').innerHTML = '<span class="muted" style="font-size:13px">ไม่มี</span>'; refresh(); });
   $('#s-test').addEventListener('click', () => printLetters([SAMPLE_LETTER], envType(), collect(), { markPrinted: false }));
   $('#s-save').addEventListener('click', async () => {
     const d = collect(); delete d.id; d.updated_at = new Date().toISOString();
-    try { await must(S.sb.from('settings').update(d).eq('id', 1)); S.settings = { ...S.settings, ...d }; $('#brand-org').textContent = d.org_name; ok('บันทึกการตั้งค่าแล้ว'); } catch (e) { fail(e); }
+    try { await must(S.sb.from('settings').update(d).eq('id', 1)); S.settings = { ...S.settings, ...d }; $('#brand-org').textContent = d.org_name; $('#foot-org').textContent = d.org_name ? `· ${d.org_name}` : ''; ok('บันทึกการตั้งค่าแล้ว'); } catch (e) { fail(e); }
   });
   refresh();
 }
@@ -1333,7 +1362,7 @@ const TH_MONTHS = ['มกราคม', 'กุมภาพันธ์', 'ม�
 const TH_MONTHS_S = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
 const PERIODS = { day: 'รายวัน', month: 'รายเดือน', year: 'รายปี' };
 const ENV_FILTER = { all: 'ทั้งหมด', white: 'ซองขาว', brown: 'ซองน้ำตาล' };
-const SERIES = { white: { label: 'ซองขาว', color: '#3b5ba9' }, brown: { label: 'ซองน้ำตาล', color: '#b47a3c' } };
+const SERIES = { white: { label: 'ซองขาว', color: '#123a74' }, brown: { label: 'ซองน้ำตาล', color: '#b47a3c' } };
 
 function thDate(iso, short = true) {
   const [y, m, d] = iso.split('-').map(Number);
@@ -1363,7 +1392,7 @@ async function viewReports() {
     <div id="rp-chart"></div>
   </div>
   <div class="card">
-    <div class="card-head"><h3>รายการซองที่พิมพ์ <span class="muted" style="font-weight:400;font-size:18px">(เรียงตามเลขที่หนังสือ)</span></h3><span class="badge b-staff" id="rp-count"></span></div>
+    <div class="card-head"><h3>รายการซองที่พิมพ์ <span class="muted" style="font-weight:400;font-size:14px">(เรียงตามเลขที่หนังสือ)</span></h3><span class="badge b-staff" id="rp-count"></span></div>
     <div class="table-wrap" id="rp-table" style="max-height:65vh"></div>
   </div>`;
 
@@ -1627,8 +1656,8 @@ async function viewBackup() {
 
   view().innerHTML = `
   <div class="grid-4">
-    <div class="stat gold"><small>สำรองล่าสุด</small><b style="font-size:28px">${last ? `${fmtDate(last.created_at)} ${fmtTime(last.created_at)}` : '—'}</b></div>
-    <div class="stat"><small>สำรองอัตโนมัติล่าสุด</small><b style="font-size:28px">${lastAuto ? `${fmtDate(lastAuto.created_at)} ${fmtTime(lastAuto.created_at)}` : '—'}</b></div>
+    <div class="stat gold"><small>สำรองล่าสุด</small><b style="font-size:21px">${last ? `${fmtDate(last.created_at)} ${fmtTime(last.created_at)}` : '—'}</b></div>
+    <div class="stat"><small>สำรองอัตโนมัติล่าสุด</small><b style="font-size:21px">${lastAuto ? `${fmtDate(lastAuto.created_at)} ${fmtTime(lastAuto.created_at)}` : '—'}</b></div>
     <div class="stat"><small>จำนวนไฟล์สำรอง</small><b>${num(logs.length)}</b></div>
     <div class="stat"><small>พื้นที่ที่ใช้</small><b>${fmtBytes(totalSize)}</b></div>
   </div>
@@ -1640,12 +1669,12 @@ async function viewBackup() {
     <div class="card"><div class="card-head"><h3>สำรองข้อมูลอัตโนมัติ</h3>
       ${autoOk ? '<span class="badge b-printed">✔ เปิดใช้งาน</span>' : '<span class="badge b-cancelled">ยังไม่ได้ตั้งค่า</span>'}</div>
       <p style="margin-top:0">หลังเวลา <b>00:00 น.</b> ของทุกวัน ระบบจะตรวจว่าเมื่อวานมีการกด "สำรองข้อมูลตอนนี้" หรือไม่ — <b>ถ้าไม่มี จะสำรองให้อัตโนมัติ</b> ${IS_NEON ? '(Vercel Cron เรียกทุกวันเวลา 00:00 น.)' : '(ทำงานเมื่อมีผู้เปิดใช้ระบบครั้งแรกของวัน หรือตั้ง Windows Task Scheduler ให้ตรงเวลา 00:00 ตาม README)'}</p>
-      <p class="muted" style="font-size:18px;margin:0 0 10px">${autoOk
+      <p class="muted" style="font-size:14px;margin:0 0 10px">${autoOk
     ? (manualRecent ? 'มีการกดสำรองข้อมูลภายใน 24 ชม. ที่ผ่านมา คืนนี้ระบบอาจข้ามการสำรองอัตโนมัติ' : autoRecent ? 'ระบบสำรองอัตโนมัติทำงานปกติ' : 'ยังไม่พบไฟล์สำรองอัตโนมัติในช่วง 2 วันที่ผ่านมา (ถ้าเพิ่งติดตั้ง ให้รอถึงวันถัดไป หรือกดทดสอบ)')
     : IS_NEON ? 'ต้องตั้งค่า DATABASE_URL และ CRON_SECRET ใน Vercel แล้ว Redeploy (ดู README)' : 'เขียนไฟล์ในโฟลเดอร์ private/backups ไม่ได้ — ตรวจสอบสิทธิ์โฟลเดอร์บนเครื่องเซิร์ฟเวอร์'}</p>
       <button class="btn" id="bk-test" ${autoOk ? '' : 'disabled'}>▶️ ทดสอบการสำรองอัตโนมัติ (ฝั่งเซิร์ฟเวอร์)</button></div>
   </div>
-  <div class="card" style="margin-top:16px"><div class="card-head"><h3>โฟลเดอร์สำรองข้อมูล</h3><span class="muted" style="font-size:18px">${IS_NEON ? 'ตารางฐานข้อมูล: <b>backup_files</b>' : 'โฟลเดอร์: <b>private/backups</b>'}</span></div>
+  <div class="card" style="margin-top:16px"><div class="card-head"><h3>โฟลเดอร์สำรองข้อมูล</h3><span class="muted" style="font-size:14px">${IS_NEON ? 'ตารางฐานข้อมูล: <b>backup_files</b>' : 'โฟลเดอร์: <b>private/backups</b>'}</span></div>
     <div id="bk-tree">${backupTree(logs)}</div></div>`;
 
   $('#bk-run').addEventListener('click', async () => {
@@ -1713,7 +1742,7 @@ async function viewConnectionNeon() {
   if (c.error) throw c.error;
   const fb = await fetch('/api/backup?status=1', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   const row = (k, v) => `<tr><th style="position:static;width:170px">${k}</th><td style="word-break:break-all">${v}</td></tr>`;
-  const chk = (okv, title, note) => `<div class="check-row"><span class="badge ${okv ? 'b-printed' : 'b-cancelled'}">${okv ? '✔' : '✕'}</span><div><b>${title}</b>${note ? `<div class="muted" style="font-size:18px">${note}</div>` : ''}</div></div>`;
+  const chk = (okv, title, note) => `<div class="check-row"><span class="badge ${okv ? 'b-printed' : 'b-cancelled'}">${okv ? '✔' : '✕'}</span><div><b>${title}</b>${note ? `<div class="muted" style="font-size:14px">${note}</div>` : ''}</div></div>`;
   const n = c.counts || {};
   view().innerHTML = `
   <div class="grid-2">
@@ -1764,9 +1793,9 @@ async function viewConnection() {
     <div class="card"><div class="card-head"><h3>สถานะระบบ</h3></div>
       ${[['ผู้ใช้งาน', c.counts.profiles], ['ผู้รับ / หน่วยงาน', c.counts.customers], ['เลขหนังสือที่ออก', c.counts.letters], ['เช็ค', c.counts.cheques], ['ไฟล์สำรองข้อมูล', c.counts.backup_logs]]
     .map(([k, v]) => `<div class="check-row"><span class="badge b-white">${num(v)}</span><div><b>${k}</b></div></div>`).join('')}
-      <div class="check-row"><span class="badge ${c.status.installed ? 'b-printed' : 'b-cancelled'}">${c.status.installed ? '✔' : '✕'}</span><div><b>ตารางของระบบ</b>${c.status.installed ? '' : `<div class="muted" style="font-size:18px">ขาด ${esc(c.status.missing.join(', '))}</div>`}</div></div>
-      <div class="check-row"><span class="badge ${c.backup_dir_ok ? 'b-printed' : 'b-cancelled'}">${c.backup_dir_ok ? '✔' : '✕'}</span><div><b>โฟลเดอร์สำรองข้อมูล private/backups</b>${c.backup_dir_ok ? '' : '<div class="muted" style="font-size:18px">เขียนไฟล์ไม่ได้</div>'}</div></div>
-      <p class="muted" style="font-size:18px;margin:10px 0 0">ขนาดฐานข้อมูลประมาณ ${fmtBytes(c.size_bytes)}</p></div>
+      <div class="check-row"><span class="badge ${c.status.installed ? 'b-printed' : 'b-cancelled'}">${c.status.installed ? '✔' : '✕'}</span><div><b>ตารางของระบบ</b>${c.status.installed ? '' : `<div class="muted" style="font-size:14px">ขาด ${esc(c.status.missing.join(', '))}</div>`}</div></div>
+      <div class="check-row"><span class="badge ${c.backup_dir_ok ? 'b-printed' : 'b-cancelled'}">${c.backup_dir_ok ? '✔' : '✕'}</span><div><b>โฟลเดอร์สำรองข้อมูล private/backups</b>${c.backup_dir_ok ? '' : '<div class="muted" style="font-size:14px">เขียนไฟล์ไม่ได้</div>'}</div></div>
+      <p class="muted" style="font-size:14px;margin:10px 0 0">ขนาดฐานข้อมูลประมาณ ${fmtBytes(c.size_bytes)}</p></div>
   </div>
   <div class="card" style="margin-top:16px"><div class="card-head"><h3>หมายเหตุ</h3></div>
     <ul style="margin:0;padding-left:22px;line-height:1.6">
@@ -1786,7 +1815,7 @@ async function viewConnection() {
         <label class="full">ชื่อฐานข้อมูล<input id="cn-db" value="${esc(c.database)}" ${reinstall ? 'disabled' : ''}></label>
         <label class="full" style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="cn-seed" ${reinstall ? '' : 'checked'}> นำเข้าข้อมูลเริ่มต้นถ้าฐานข้อมูลยังว่าง</label>
         <div class="full" style="display:flex;gap:10px;align-items:center"><button type="button" class="btn btn-sm" id="cn-test">🔌 ทดสอบการเชื่อมต่อ</button><span id="cn-result"></span></div>
-        <p class="full muted" style="margin:0;font-size:18px">${reinstall ? 'สร้างตารางที่ยังไม่มี (ข้อมูลเดิมไม่หาย) — ใช้หลังอัปเดตเวอร์ชันโปรแกรม' : 'ถ้าเปลี่ยนไปฐานข้อมูลอื่น ทุกคนต้องเข้าสู่ระบบใหม่'}</p></div>`,
+        <p class="full muted" style="margin:0;font-size:14px">${reinstall ? 'สร้างตารางที่ยังไม่มี (ข้อมูลเดิมไม่หาย) — ใช้หลังอัปเดตเวอร์ชันโปรแกรม' : 'ถ้าเปลี่ยนไปฐานข้อมูลอื่น ทุกคนต้องเข้าสู่ระบบใหม่'}</p></div>`,
       showCancelButton: true, reverseButtons: true, confirmButtonText: reinstall ? 'ติดตั้ง' : 'บันทึกและเชื่อมต่อ', cancelButtonText: 'ยกเลิก',
       didOpen: () => {
         $('#cn-test').addEventListener('click', async () => {
@@ -1839,7 +1868,7 @@ async function viewLayout() {
       <div class="card">
         <div class="card-head"><h3>ตัวอย่างซอง — ลากแต่ละรายการเพื่อย้าย</h3></div>
         <div class="lay-stage" id="ly-stage" tabindex="0"></div>
-        <p class="muted" style="margin:8px 0 10px;font-size:18px">คลิกเลือกรายการ แล้ว<b>ลาก</b> หรือกด<b>ลูกศร</b>บนแป้นพิมพ์เพื่อขยับทีละ 0.5 มม. (กด Shift ค้าง = 5 มม.) · ซ่อน/ลบรายการได้ที่ตารางด้านขวา · การตั้งค่านี้เป็นของคุณคนเดียว</p>
+        <p class="muted" style="margin:8px 0 10px;font-size:14px">คลิกเลือกรายการ แล้ว<b>ลาก</b> หรือกด<b>ลูกศร</b>บนแป้นพิมพ์เพื่อขยับทีละ 0.5 มม. (กด Shift ค้าง = 5 มม.) · ซ่อน/ลบรายการได้ที่ตารางด้านขวา · การตั้งค่านี้เป็นของคุณคนเดียว</p>
         <div id="ly-global"></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
           <button class="btn btn-gold" id="ly-save">💾 บันทึกการตั้งค่า</button>
@@ -1941,7 +1970,7 @@ async function viewLayout() {
       <div style="display:flex;gap:10px;align-items:end;flex-wrap:wrap">
         <label>แนวนอน X (มม.)<input type="number" step="0.5" id="ly-off-x" value="${L().offset.x}" style="width:110px"></label>
         <label>แนวตั้ง Y (มม.)<input type="number" step="0.5" id="ly-off-y" value="${L().offset.y}" style="width:110px"></label>
-        ${T() === 'brown' ? `<div><span class="muted" style="font-size:17px">การวางซองน้ำตาล</span><div class="seg">${[['landscape', 'แนวนอน', '10" × 8.2"'], ['portrait', 'แนวตั้ง', '8.2" × 10"']].map(([v, l, d]) => `<label><input type="radio" name="ly-orient" value="${v}" ${L().orientation === v ? 'checked' : ''}><span>${l}<small>${d}</small></span></label>`).join('')}</div></div>` : ''}
+        ${T() === 'brown' ? `<div><span class="muted" style="font-size:13px">การวางซองน้ำตาล</span><div class="seg">${[['landscape', 'แนวนอน', '10" × 8.2"'], ['portrait', 'แนวตั้ง', '8.2" × 10"']].map(([v, l, d]) => `<label><input type="radio" name="ly-orient" value="${v}" ${L().orientation === v ? 'checked' : ''}><span>${l}<small>${d}</small></span></label>`).join('')}</div></div>` : ''}
       </div></div>`;
   };
   $('#ly-global').addEventListener('input', (e) => {
@@ -1968,7 +1997,7 @@ async function viewLayout() {
       lastGroup = d.group;
       const isCustom = key.startsWith('custom_');
       const hasW = ['text', 'box', 'custom'].includes(d.kind);
-      const opt2 = d.kind === 'postcode' ? `<label title="แสดงเป็นช่องสี่เหลี่ยม" style="display:flex;flex-direction:column;align-items:center;margin:0;color:var(--text);font-size:14px;line-height:1"><input type="checkbox" data-p="boxes" ${it.boxes !== false ? 'checked' : ''}>กล่อง</label>`
+      const opt2 = d.kind === 'postcode' ? `<label title="แสดงเป็นช่องสี่เหลี่ยม" style="display:flex;flex-direction:column;align-items:center;margin:0;color:var(--text);font-size:12px;line-height:1"><input type="checkbox" data-p="boxes" ${it.boxes !== false ? 'checked' : ''}>กล่อง</label>`
         : (d.kind === 'text' || isCustom) ? `<input type="checkbox" data-p="wrap" title="ข้อความยาวให้ขึ้นบรรทัดใหม่ (ไม่ย่อขนาด)" ${it.wrap ? 'checked' : ''}>` : '';
       return `${grp}<tr data-key="${key}" class="${it.show === false ? 'off' : ''}${Y.sel === key ? ' sel' : ''}">
         <td><input type="checkbox" data-p="show" title="แสดง / ซ่อน" ${it.show !== false ? 'checked' : ''}></td>
@@ -2046,14 +2075,14 @@ async function viewLayout() {
     const latest = []; const seen = new Map();
     for (const r of others) { if (!seen.has(r.user_id)) { seen.set(r.user_id, 1); latest.push(r); } else seen.set(r.user_id, seen.get(r.user_id) + 1); }
     $('#ly-others').innerHTML = latest.length ? `<div class="table-wrap"><table><thead><tr><th>ผู้ใช้</th><th>บันทึกล่าสุด</th><th>หมายเหตุ</th><th></th></tr></thead><tbody>
-      ${latest.map((r) => `<tr data-id="${r.id}"><td><b>${esc(r.user_name || '')}</b>${seen.get(r.user_id) > 1 ? `<div class="muted" style="font-size:17px">${seen.get(r.user_id)} เวอร์ชัน</div>` : ''}</td>
+      ${latest.map((r) => `<tr data-id="${r.id}"><td><b>${esc(r.user_name || '')}</b>${seen.get(r.user_id) > 1 ? `<div class="muted" style="font-size:13px">${seen.get(r.user_id)} เวอร์ชัน</div>` : ''}</td>
         <td style="white-space:nowrap">${fmtDT(r.created_at)}</td><td>${esc(r.note || '')}${r.layout?.orientation === 'portrait' ? ' <span class="badge b-brown">แนวตั้ง</span>' : ''}</td>
         <td class="actions"><button class="btn btn-sm" data-act="view">ดู</button><button class="btn btn-sm btn-primary" data-act="use">ใช้การตั้งค่านี้</button></td></tr>`).join('')}</tbody></table></div>`
       : `<div class="empty">ยังไม่มีผู้ใช้อื่นบันทึกการตั้งค่า${ENVELOPES[T()].label}</div>`;
     $('#ly-others')._rows = latest;
     $('#ly-history').innerHTML = mine.length ? `<div class="table-wrap" style="max-height:360px"><table><thead><tr><th>บันทึกเมื่อ</th><th>หมายเหตุ / ที่มา</th><th></th></tr></thead><tbody>
       ${mine.map((r, i) => `<tr data-id="${r.id}"><td style="white-space:nowrap">${fmtDT(r.created_at)} ${i === 0 ? '<span class="badge b-printed">ใช้อยู่</span>' : ''}</td>
-        <td>${esc(r.note || '')}${r.source_user_name ? `<div class="muted" style="font-size:17px">โหลดจาก ${esc(r.source_user_name)}</div>` : ''}</td>
+        <td>${esc(r.note || '')}${r.source_user_name ? `<div class="muted" style="font-size:13px">โหลดจาก ${esc(r.source_user_name)}</div>` : ''}</td>
         <td class="actions"><button class="btn btn-sm" data-act="view">ดู</button>${i ? '<button class="btn btn-sm" data-act="restore">ใช้เวอร์ชันนี้</button>' : ''}<button class="btn btn-sm btn-danger" data-act="del">ลบ</button></td></tr>`).join('')}</tbody></table></div>`
       : '<div class="empty">ยังไม่เคยบันทึก — กำลังใช้ค่าเริ่มต้นของระบบ</div>';
     $('#ly-history')._rows = mine;
@@ -2211,11 +2240,11 @@ async function viewChequeRegister() {
     $('#q-body').innerHTML = R.rows.length ? R.rows.map((c) => `
       <tr data-id="${c.id}" class="${c.status === 'cancelled' ? 'cancelled' : ''}${R.selected.has(c.id) ? ' selected' : ''}">
         <td class="no-strike"><input type="checkbox" ${R.selected.has(c.id) ? 'checked' : ''} ${c.status === 'cancelled' ? 'disabled' : ''}></td>
-        <td class="num">${esc(c.cheque_no)}${c.book_no ? `<div class="muted" style="font-size:16px">เล่ม ${esc(c.book_no)}</div>` : ''}</td>
+        <td class="num">${esc(c.cheque_no)}${c.book_no ? `<div class="muted" style="font-size:13px">เล่ม ${esc(c.book_no)}</div>` : ''}</td>
         <td style="white-space:nowrap">${thDate(c.cheque_date)}</td>
-        <td><b>${esc(c.payee)}</b>${c.detail ? `<div class="muted" style="font-size:17px">${esc(c.detail)}</div>` : ''}${c.cancel_reason ? `<div class="muted" style="font-size:17px">ยกเลิก: ${esc(c.cancel_reason)}</div>` : ''}</td>
+        <td><b>${esc(c.payee)}</b>${c.detail ? `<div class="muted" style="font-size:13px">${esc(c.detail)}</div>` : ''}${c.cancel_reason ? `<div class="muted" style="font-size:13px">ยกเลิก: ${esc(c.cancel_reason)}</div>` : ''}</td>
         <td class="amt"><b>${money(c.amount)}</b></td>
-        <td style="font-size:17px">${esc(accName(c.account_id))}<div class="muted">${esc(bankName(c.bank_id))}</div></td>
+        <td style="font-size:13px">${esc(accName(c.account_id))}<div class="muted">${esc(bankName(c.bank_id))}</div></td>
         <td class="no-strike">${crossBadge(c.crossing)}</td>
         <td class="no-strike">${c.status === 'cancelled' ? '<span class="badge b-cancelled">ยกเลิก</span>' : c.print_count ? `<span class="badge b-printed">พิมพ์แล้ว${c.print_count > 1 ? ` ×${c.print_count}` : ''}</span>` : '<span class="badge b-issued">ยังไม่พิมพ์</span>'}</td>
         <td class="actions no-strike">${c.status === 'normal' ? `
@@ -2299,7 +2328,7 @@ async function chequeForm(c, isCopy = false) {
       <div class="full chq-words" id="cf-words"></div>
       <label class="full">จ่าย (ชื่อผู้รับเงิน) *<input id="cf-payee" list="cf-payees" value="${esc(c.payee || '')}"><datalist id="cf-payees">${uniq.map((p) => `<option value="${esc(p)}">`).join('')}</datalist></label>
       <label class="full">รายการ / รายละเอียด<textarea id="cf-detail" rows="2">${esc(c.detail || '')}</textarea></label>
-      <div class="full"><span class="muted" style="font-size:18px">ประเภทเช็ค</span><div class="seg" style="display:flex">${Object.entries(CROSS).map(([k, l]) => `<label style="flex:1"><input type="radio" name="cf-cross" value="${k}" ${c.crossing === k ? 'checked' : ''}><span style="text-align:center">${l}</span></label>`).join('')}</div></div>
+      <div class="full"><span class="muted" style="font-size:14px">ประเภทเช็ค</span><div class="seg" style="display:flex">${Object.entries(CROSS).map(([k, l]) => `<label style="flex:1"><input type="radio" name="cf-cross" value="${k}" ${c.crossing === k ? 'checked' : ''}><span style="text-align:center">${l}</span></label>`).join('')}</div></div>
       <div class="full" id="cf-extra"></div>
       <div class="full" id="cf-budget" style="display:none"><div class="swal-form" style="border:1px dashed var(--line);border-radius:10px;padding:10px">
         <b class="full" style="color:var(--navy)">ข้อมูลเงินงบประมาณ</b>
@@ -2322,7 +2351,7 @@ async function chequeForm(c, isCopy = false) {
       const extra = () => {
         const fs = chequeFieldsFor(Number($('#cf-bank').value), c.extra);
         const keep = {}; $$('#cf-extra [data-xf]').forEach((i) => { keep[i.dataset.xf] = i.value; });
-        $('#cf-extra').innerHTML = fs.length ? `<div class="chq-extra"><b>ข้อมูลเพิ่มเติม</b> <span class="muted" style="font-size:16px">(ช่องที่กำหนดในแบบฟอร์มเช็คของ${esc(bankName(Number($('#cf-bank').value)))})</span><div class="swal-form" style="margin-top:6px">${fs.map((f) => {
+        $('#cf-extra').innerHTML = fs.length ? `<div class="chq-extra"><b>ข้อมูลเพิ่มเติม</b> <span class="muted" style="font-size:13px">(ช่องที่กำหนดในแบบฟอร์มเช็คของ${esc(bankName(Number($('#cf-bank').value)))})</span><div class="swal-form" style="margin-top:6px">${fs.map((f) => {
           const v = keep[f.key] ?? (c.extra?.[f.key] && typeof c.extra[f.key] === 'object' ? c.extra[f.key].value : c.extra?.[f.key]) ?? (isNew ? f.def || '' : '');
           const type = f.type === 'date' ? 'date' : f.type === 'number' || f.type === 'money' ? 'number' : 'text';
           return `<label>${esc(f.label)}${f.required ? ' *' : ''}<input data-xf="${esc(f.key)}" data-label="${esc(f.label)}" data-req="${f.required ? 1 : ''}" type="${type}" ${f.type === 'money' ? 'step="0.01"' : ''} value="${esc(v ?? '')}"></label>`;
@@ -2396,7 +2425,7 @@ async function printCheques(rows) {
   saveLastCrossing(choice.crossing);
   const res = await Swal.fire({
     icon: 'question', title: 'พิมพ์เช็คเรียบร้อยหรือไม่?',
-    html: `${rows.length} ฉบับ · ${CROSS[choice.crossing]}<br><span class="muted" style="font-size:19px">กด "พิมพ์เรียบร้อย" เพื่อบันทึกประวัติการพิมพ์</span>`,
+    html: `${rows.length} ฉบับ · ${CROSS[choice.crossing]}<br><span class="muted" style="font-size:14px">กด "พิมพ์เรียบร้อย" เพื่อบันทึกประวัติการพิมพ์</span>`,
     showCancelButton: true, confirmButtonText: 'พิมพ์เรียบร้อย', cancelButtonText: 'ยังไม่ได้พิมพ์', reverseButtons: true,
   });
   if (!res.isConfirmed) return false;
@@ -2442,8 +2471,8 @@ function chequePreview(rows, opts = {}) {
       const mismatch = form && bankId && form.bank_id !== bankId;
       const crossMismatch = form && formCross(form) !== 'both' && formCross(form) !== crossing;
       body.innerHTML = (!form ? `<div class="rsp-cap" style="color:#ffd27a">ใช้แบบมาตรฐาน (ตามเช็คจริง) ของ${esc(bankName(bankId))} ${crossing === 'ac' ? 'A/C' : 'Non-AC'} — ปรับ/บันทึกเป็นแบบของคุณได้ที่ "ตั้งค่าแบบฟอร์มเช็ค"</div>` : '')
-        + (crossMismatch ? `<div class="rsp-cap" style="color:#ffd27a;font-size:20px">⚠️ แบบฟอร์มที่เลือกเป็นแบบ ${CROSS_LABEL[formCross(form)]} แต่กำลังพิมพ์แบบ ${CROSS_LABEL[crossing]}</div>` : '')
-        + (mismatch ? `<div class="rsp-cap" style="color:#ffd27a;font-size:20px">⚠️ เช็คเป็นของ${esc(bankName(bankId))} แต่แบบฟอร์มที่เลือกเป็นของ${esc(bankName(form.bank_id))} — ตรวจสอบตำแหน่งก่อนพิมพ์ หรือสร้างแบบฟอร์มของ${esc(bankName(bankId))}</div>` : '')
+        + (crossMismatch ? `<div class="rsp-cap" style="color:#ffd27a;font-size:15px">⚠️ แบบฟอร์มที่เลือกเป็นแบบ ${CROSS_LABEL[formCross(form)]} แต่กำลังพิมพ์แบบ ${CROSS_LABEL[crossing]}</div>` : '')
+        + (mismatch ? `<div class="rsp-cap" style="color:#ffd27a;font-size:15px">⚠️ เช็คเป็นของ${esc(bankName(bankId))} แต่แบบฟอร์มที่เลือกเป็นของ${esc(bankName(form.bank_id))} — ตรวจสอบตำแหน่งก่อนพิมพ์ หรือสร้างแบบฟอร์มของ${esc(bankName(bankId))}</div>` : '')
         + rows.slice(0, 30).map((c, i) => `
         <div class="rsp-wrap"><div class="rsp-cap"><span>ฉบับที่ ${i + 1} / ${rows.length} · เลขที่ ${esc(c.cheque_no)}</span><span>${esc(c.payee)} · ${money(c.amount)} บาท</span></div>
           <div class="rsp-page" style="width:${pg.w}mm"><div class="rsp-ruler"></div>${renderCheque(withNames(c), L, { crossing, showBg: prefShowBg(), bgDefault: chequeBg(form?.bank_id ?? bankId) })}
@@ -2509,7 +2538,7 @@ async function viewChequeForms() {
   </div></div>
   <div id="cf-editor"></div>
   <div class="card" style="margin-top:16px"><div class="card-head"><h3>แบบฟอร์มของผู้ใช้อื่น — คัดลอกมาใช้งานได้</h3></div>
-    <p class="muted" style="margin-top:0;font-size:18px">การคัดลอกจะสร้างแบบฟอร์มใหม่เป็นของคุณเอง แก้ไขได้อิสระ แม้เจ้าของเดิมจะแก้ไขหรือลบแบบของเขา ก็ไม่กระทบแบบที่คุณคัดลอกไว้</p>
+    <p class="muted" style="margin-top:0;font-size:14px">การคัดลอกจะสร้างแบบฟอร์มใหม่เป็นของคุณเอง แก้ไขได้อิสระ แม้เจ้าของเดิมจะแก้ไขหรือลบแบบของเขา ก็ไม่กระทบแบบที่คุณคัดลอกไว้</p>
     <div id="cf-others"><div class="empty">กำลังโหลด...</div></div></div>`;
 
   // ---------- toolbar actions ----------
@@ -2585,7 +2614,7 @@ async function viewChequeForms() {
   const loadOthers = async () => {
     const rows = await must(S.sb.from('cheque_forms').select('*').neq('user_id', S.profile.id).order('updated_at', { ascending: false }).limit(300));
     $('#cf-others').innerHTML = rows.length ? `<div class="table-wrap"><table><thead><tr><th>ผู้สร้าง</th><th>ชื่อแบบฟอร์ม</th><th>ธนาคาร / ชนิด</th><th>แก้ไขล่าสุด</th><th></th></tr></thead><tbody>
-      ${rows.map((f) => `<tr data-id="${f.id}"><td><b>${esc(f.user_name || '')}</b></td><td>${esc(f.name)}${f.source_user_name ? `<div class="muted" style="font-size:17px">สำเนาจาก ${esc(f.source_user_name)}</div>` : ''}</td>
+      ${rows.map((f) => `<tr data-id="${f.id}"><td><b>${esc(f.user_name || '')}</b></td><td>${esc(f.name)}${f.source_user_name ? `<div class="muted" style="font-size:13px">สำเนาจาก ${esc(f.source_user_name)}</div>` : ''}</td>
         <td>${esc(formTag(f))}</td><td style="white-space:nowrap">${fmtDate(f.updated_at)} ${fmtTime(f.updated_at)}</td>
         <td class="actions"><button class="btn btn-sm" data-act="view">ดู</button><button class="btn btn-sm btn-primary" data-act="copy">คัดลอกเป็นของฉัน</button></td></tr>`).join('')}</tbody></table></div>`
       : '<div class="empty">ยังไม่มีผู้ใช้อื่นสร้างแบบฟอร์มเช็ค</div>';
@@ -2604,7 +2633,7 @@ async function viewChequeForms() {
       html: `คัดลอกแบบ <b>"${esc(f.name)}"</b> ของ <b>${esc(f.user_name || '')}</b> (${esc(formTag(f))})<br>มาเป็นแบบฟอร์มของคุณ
         <div class="swal-form" style="margin-top:12px"><label class="full">ชื่อแบบฟอร์มของคุณ<input id="cp-name" value="${esc(`${f.name} (สำเนา)`)}"></label>
         <label class="full" style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="cp-def" ${mine().some((x) => x.bank_id === f.bank_id && formCross(x) === formCross(f) && x.is_default) ? '' : 'checked'}> ตั้งเป็นแบบเริ่มต้นของ${esc(formTag(f))}</label></div>
-        <p class="muted" style="font-size:17px;margin-bottom:0">สำเนาเป็นของคุณโดยสมบูรณ์ — การแก้ไข/ลบแบบต้นฉบับจะไม่กระทบสำเนานี้</p>`,
+        <p class="muted" style="font-size:13px;margin-bottom:0">สำเนาเป็นของคุณโดยสมบูรณ์ — การแก้ไข/ลบแบบต้นฉบับจะไม่กระทบสำเนานี้</p>`,
       showCancelButton: true, confirmButtonText: 'ยืนยันคัดลอก', cancelButtonText: 'ยกเลิก', reverseButtons: true,
       preConfirm: () => (val('cp-name') ? { name: val('cp-name'), def: $('#cp-def').checked } : Swal.showValidationMessage('กรุณาตั้งชื่อ')),
     });
@@ -2649,7 +2678,7 @@ function chequeEditor(root, F, cur) {
         <div class="seg">${Object.entries(fx === 'both' ? { ac: 'ดูแบบ AC', nonac: 'ดูแบบ Non-AC' } : { [fx]: `แบบ ${CROSS_LABEL[fx]}` }).map(([k, l]) => `<label><input type="radio" name="ce-cross" value="${k}" ${F.cross === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div>
       <div class="lay-stage" id="ce-stage" tabindex="0"></div>
       <div class="ce-selbar" id="ce-selbar"></div>
-      <p class="muted" style="margin:8px 0;font-size:18px">คลิกเลือกรายการแล้ว<b>ลาก</b> หรือกด<b>ลูกศร</b> (0.5 มม. · Shift = 5 มม.) · <b>ปรับขนาดกล่อง</b>: จุดขวา = ยืด/หดความกว้าง (ยืดออกขนาดอักษรเท่าเดิม หดจนชนข้อความ ตัวอักษรจะเล็กลงเอง) · จุดล่าง/มุม = ขยาย/ย่อขนาดอักษรตาม · ภาพด้านหลังคือ<b>เช็คจริงทั้งแผ่น 9.5" × 3.5" (รวมต้นขั้วซ้ายก่อนฉีก)</b> ใช้วางตำแหน่งให้ตรงเส้น/ช่อง — กด <b>📷 เปลี่ยนรูป</b> เพื่อใช้ภาพสแกนเช็คของคุณเอง (ภาพแสดงบนจอเท่านั้น ไม่ถูกพิมพ์)</p>
+      <p class="muted" style="margin:8px 0;font-size:14px">คลิกเลือกรายการแล้ว<b>ลาก</b> หรือกด<b>ลูกศร</b> (0.5 มม. · Shift = 5 มม.) · <b>ปรับขนาดกล่อง</b>: จุดขวา = ยืด/หดความกว้าง (ยืดออกขนาดอักษรเท่าเดิม หดจนชนข้อความ ตัวอักษรจะเล็กลงเอง) · จุดล่าง/มุม = ขยาย/ย่อขนาดอักษรตาม · ภาพด้านหลังคือ<b>เช็คจริงทั้งแผ่น 9.5" × 3.5" (รวมต้นขั้วซ้ายก่อนฉีก)</b> ใช้วางตำแหน่งให้ตรงเส้น/ช่อง — กด <b>📷 เปลี่ยนรูป</b> เพื่อใช้ภาพสแกนเช็คของคุณเอง (ภาพแสดงบนจอเท่านั้น ไม่ถูกพิมพ์)</p>
       <div class="lay-group" style="margin:0"><div style="display:flex;gap:10px;align-items:end;flex-wrap:wrap">
         <label>ภาพเช็คด้านหลัง<select id="ce-bgmode" style="width:auto">${opt('bank', `ภาพเช็คมาตรฐาน${esc(bankName(cur().bank_id))}`, bgMode())}${opt('own', 'ภาพที่อัปโหลดเอง', bgMode())}${opt('none', 'ไม่แสดงภาพ', bgMode())}</select></label>
         <button class="btn btn-sm" id="ce-bgpick">📷 เปลี่ยนรูป...</button><input type="file" id="ce-bg" accept="image/*" hidden>
@@ -2666,7 +2695,7 @@ function chequeEditor(root, F, cur) {
     </div></div>
     <div><div class="card"><div class="card-head"><h3>รายการบนเช็ค</h3><button class="btn btn-sm" id="ce-add">+ เพิ่มข้อความ</button></div>
       <div class="lay-tbl-wrap" id="ce-items"></div>
-      <p class="muted" style="font-size:17px;margin:8px 0 0">ติ๊กออกเพื่อลบออกจากเช็ค · ✂ = แยกวันที่เป็น วัน / เดือน / ปี วางแยกกันได้ · ⚙ = ตั้งค่าเพิ่มเติม (แบบอักษร, ข้อความนำหน้า/ต่อท้าย, ชิดขวา, รูปแบบวันที่, แสดงเฉพาะ AC/Non-AC ฯลฯ) · <b>+ เพิ่มข้อความ</b> = เพิ่มข้อความคงที่ / ข้อมูลในระบบ / ช่องกรอกใหม่ในฟอร์มออกเช็ค</p></div></div>
+      <p class="muted" style="font-size:13px;margin:8px 0 0">ติ๊กออกเพื่อลบออกจากเช็ค · ✂ = แยกวันที่เป็น วัน / เดือน / ปี วางแยกกันได้ · ⚙ = ตั้งค่าเพิ่มเติม (แบบอักษร, ข้อความนำหน้า/ต่อท้าย, ชิดขวา, รูปแบบวันที่, แสดงเฉพาะ AC/Non-AC ฯลฯ) · <b>+ เพิ่มข้อความ</b> = เพิ่มข้อความคงที่ / ข้อมูลในระบบ / ช่องกรอกใหม่ในฟอร์มออกเช็ค</p></div></div>
   </div>`;
 
   const touch = () => { F.dirty = true; paintStatus(); };
@@ -2747,7 +2776,7 @@ function chequeEditor(root, F, cur) {
   const paintSelBar = () => {
     const bar = $('#ce-selbar'); if (!bar) return;
     const key = F.sel, it = key && L().items[key];
-    if (!it) { bar.innerHTML = '<span class="muted" style="font-size:17px">คลิกรายการบนเช็คเพื่อเลือก แล้วปรับแบบอักษร / ขนาด / ตำแหน่งได้ที่นี่</span>'; return; }
+    if (!it) { bar.innerHTML = '<span class="muted" style="font-size:13px">คลิกรายการบนเช็คเพื่อเลือก แล้วปรับแบบอักษร / ขนาด / ตำแหน่งได้ที่นี่</span>'; return; }
     const kind = chqItemDef(key).kind; const isDate = kind === 'date';
     bar.innerHTML = `<span class="nm">${esc(label(key))}</span>
       ${kind === 'line' ? '' : `<label>แบบอักษร<select data-sb="font" style="width:auto">${fontOpts(it.font)}</select></label>
@@ -2834,12 +2863,12 @@ function chequeEditor(root, F, cur) {
       const it = L().items[key]; if (!it) return '';
       const d = chqItemDef(key); const isC = key.startsWith('custom_');
       const grp = d.group !== last ? `<tr class="grp"><td colspan="8">${esc(d.group)}</td></tr>` : ''; last = d.group;
-      const when = it.when && it.when !== 'always' ? ` <span class="badge b-${it.when}" style="font-size:13px">${it.when === 'ac' ? 'AC' : 'Non-AC'}</span>` : '';
+      const when = it.when && it.when !== 'always' ? ` <span class="badge b-${it.when}" style="font-size:11px">${it.when === 'ac' ? 'AC' : 'Non-AC'}</span>` : '';
       return `${grp}<tr data-key="${key}" class="${it.show === false ? 'off' : ''}${F.sel === key ? ' sel' : ''}">
         <td><input type="checkbox" data-p="show" ${it.show !== false ? 'checked' : ''}></td>
         <td class="nm">${isC
     ? `<div style="display:flex;gap:3px;align-items:center">${(it.src || 'text') === 'text' ? `<input type="text" data-p="text" value="${esc(it.text || '')}" style="width:100%;min-width:80px">` : `<span style="flex:1">${esc(label(key))}<span class="src-badge ${String(it.src).startsWith('field:') ? 'field' : ''}">${String(it.src).startsWith('field:') ? 'กรอกในฟอร์ม' : 'ข้อมูลในระบบ'}</span></span>`}<button class="btn btn-sm btn-icon btn-danger" data-del title="ลบ">🗑</button></div>`
-    : `${esc(d.label)}${when}${d.kind === 'date' && it.show !== false ? ' <button class="btn btn-sm btn-icon" data-split title="แยกเป็น วัน / เดือน / ปี">✂</button>' : ''}`}${it.font && it.font !== 'psk' ? `<div class="muted" style="font-size:14px">${esc(chqFont(it.font).label)}</div>` : ''}</td>
+    : `${esc(d.label)}${when}${d.kind === 'date' && it.show !== false ? ' <button class="btn btn-sm btn-icon" data-split title="แยกเป็น วัน / เดือน / ปี">✂</button>' : ''}`}${it.font && it.font !== 'psk' ? `<div class="muted" style="font-size:12px">${esc(chqFont(it.font).label)}</div>` : ''}</td>
         <td>${n('x', it.x)}</td><td>${n('y', it.y)}</td>
         <td>${d.kind === 'date' ? '' : n('w', it.w)}</td>
         <td>${d.kind === 'line' ? n('thick', it.thick, 'title="ความหนาเส้น มม." step="0.1"') : n('size', it.size)}</td>
@@ -3056,7 +3085,7 @@ async function viewChequeReport() {
     <div class="card"><div class="card-head"><h3 id="cr-gtitle">สรุปตามช่วงเวลา</h3></div><div class="table-wrap" style="max-height:380px" id="cr-period"></div></div>
     <div class="card"><div class="card-head"><h3>สรุปตามบัญชี / ธนาคาร</h3></div><div class="table-wrap" style="max-height:380px" id="cr-acct"></div></div>
   </div>
-  <div class="card" style="margin-top:16px"><div class="card-head"><h3>รายการเช็ค <span class="muted" style="font-weight:400;font-size:18px">(เรียงตามเลขที่เช็ค)</span></h3><span class="badge b-staff" id="cr-count"></span></div>
+  <div class="card" style="margin-top:16px"><div class="card-head"><h3>รายการเช็ค <span class="muted" style="font-weight:400;font-size:14px">(เรียงตามเลขที่เช็ค)</span></h3><span class="badge b-staff" id="cr-count"></span></div>
     <div class="table-wrap" style="max-height:65vh" id="cr-list"></div></div>`;
 
   const rangeText = () => (R.from && R.to ? `วันที่ ${thDate(R.from, false)} ถึง ${thDate(R.to, false)}` : 'ทุกช่วงเวลา');
@@ -3083,14 +3112,14 @@ async function viewChequeReport() {
     <thead><tr><th class="r">ลำดับ</th><th>เลขที่เช็ค</th><th>วันที่</th><th>จ่าย</th><th>${forPrint ? 'บัญชี / ธนาคาร' : 'บัญชี / ธนาคาร / รายการ'}</th><th class="r">จำนวนเงิน</th>${forPrint ? '' : '<th>สถานะ</th>'}</tr></thead>
     <tbody>${rows.map((c, i) => `<tr${c.status === 'cancelled' ? ' class="zero"' : ''}><td class="r">${i + 1}</td><td style="white-space:nowrap"><b>${esc(c.cheque_no)}</b>${c.status === 'cancelled' ? '<div class="muted">(ยกเลิก)</div>' : ''}</td>
       <td style="white-space:nowrap">${thDate(c.cheque_date)}</td><td>${esc(c.payee)}</td>
-      <td>${esc(accName(c.account_id))} · ${esc(bankName(c.bank_id))}${!forPrint && c.detail ? `<div class="muted" style="font-size:17px">${esc(c.detail)}</div>` : ''}</td>
+      <td>${esc(accName(c.account_id))} · ${esc(bankName(c.bank_id))}${!forPrint && c.detail ? `<div class="muted" style="font-size:13px">${esc(c.detail)}</div>` : ''}</td>
       <td class="r amt">${money(c.amount)}</td>${forPrint ? '' : `<td>${c.status === 'cancelled' ? '<span class="badge b-cancelled">ยกเลิก</span>' : c.print_count ? '<span class="badge b-printed">พิมพ์แล้ว</span>' : '<span class="badge b-issued">ยังไม่พิมพ์</span>'}</td>`}</tr>`).join('')}</tbody>
     <tfoot><tr><td></td><td colspan="4">รวม ${num(rows.length)} ฉบับ</td><td class="r amt">${money(sumOf(rows))}</td>${forPrint ? '' : '<td></td>'}</tr></tfoot></table>`;
   const paint = () => {
     const rows = R.rows; const normal = rows.filter((c) => c.status === 'normal'); const canc = rows.filter((c) => c.status === 'cancelled');
     $('#cr-stats').innerHTML = `
       <div class="stat gold"><small>จำนวนเช็ค (ปกติ)</small><b>${num(normal.length)}</b></div>
-      <div class="stat"><small>ยอดเงินรวม (บาท)</small><b style="font-size:30px">${money(sumOf(normal))}</b></div>
+      <div class="stat"><small>ยอดเงินรวม (บาท)</small><b style="font-size:23px">${money(sumOf(normal))}</b></div>
       <div class="stat"><small>ยกเลิก</small><b>${num(canc.length)}</b></div>
       <div class="stat"><small>พิมพ์ผ่านระบบแล้ว</small><b>${num(normal.filter((c) => c.print_count > 0).length)}</b></div>`;
     const byP = new Map(); for (const c of rows) { const k = periodKey(String(c.cheque_date)); const g = byP.get(k) || []; g.push(c); byP.set(k, g); }
@@ -3142,20 +3171,20 @@ async function viewChequeAdmin() {
   <div class="grid-2">
     <div class="card"><div class="card-head"><h3>บัญชีเงิน (ประเภทเช็ค)</h3><button class="btn btn-primary btn-sm" id="ca-add">+ เพิ่มบัญชี</button></div>
       <div class="table-wrap"><table><thead><tr><th>ชื่อบัญชี</th><th>ธนาคารหลัก</th><th>เลขที่บัญชี</th><th>สถานะ</th><th></th></tr></thead><tbody>
-      ${S.chq.accounts.map((a) => `<tr data-id="${a.id}"><td><b>${esc(a.name)}</b><div class="muted" style="font-size:16px">${esc(a.code)}${a.note ? ` · ${esc(a.note)}` : ''}</div></td><td>${esc(bankName(a.bank_id))}</td><td>${esc(a.account_no || '')}</td>
+      ${S.chq.accounts.map((a) => `<tr data-id="${a.id}"><td><b>${esc(a.name)}</b><div class="muted" style="font-size:13px">${esc(a.code)}${a.note ? ` · ${esc(a.note)}` : ''}</div></td><td>${esc(bankName(a.bank_id))}</td><td>${esc(a.account_no || '')}</td>
         <td>${a.active ? '<span class="badge b-printed">ใช้งาน</span>' : '<span class="badge b-cancelled">ปิด</span>'}</td><td class="actions"><button class="btn btn-sm" data-a="acc">แก้ไข</button></td></tr>`).join('')}</tbody></table></div></div>
     <div class="card"><div class="card-head"><h3>ธนาคาร</h3><button class="btn btn-primary btn-sm" id="cb-add">+ เพิ่มธนาคาร</button></div>
       <div class="table-wrap"><table><thead><tr><th>รหัส</th><th>ชื่อธนาคาร</th><th>ชื่อย่อ</th><th>สถานะ</th><th></th></tr></thead><tbody>
       ${S.chq.banks.map((b) => `<tr data-id="${b.id}"><td>${b.id} · ${esc(b.code)}</td><td><b>${esc(b.name)}</b></td><td>${esc(b.short_name || '')}</td>
         <td>${b.active ? '<span class="badge b-printed">ใช้งาน</span>' : '<span class="badge b-cancelled">ปิด</span>'}</td><td class="actions"><button class="btn btn-sm" data-a="bank">แก้ไข</button></td></tr>`).join('')}</tbody></table></div>
-      <p class="muted" style="font-size:17px;margin-bottom:0">รหัสธนาคารตามข้อมูลเดิม: 2 = กรุงไทย, 3 = กสิกรไทย, 1 = ธนาคารอื่น (แก้ชื่อได้ที่นี่)</p></div>
+      <p class="muted" style="font-size:13px;margin-bottom:0">รหัสธนาคารตามข้อมูลเดิม: 2 = กรุงไทย, 3 = กสิกรไทย, 1 = ธนาคารอื่น (แก้ชื่อได้ที่นี่)</p></div>
   </div>
   <div class="card" style="margin-top:16px"><div class="card-head"><h3>ภาพเช็คเปล่าของแต่ละธนาคาร</h3></div>
-    <p class="muted" style="margin-top:0;font-size:18px">ใช้เป็นภาพด้านหลังตอนตั้งค่าแบบฟอร์มและตอนดูตัวอย่างก่อนพิมพ์ (ไม่ถูกพิมพ์) — ควรเป็นภาพสแกน<b>เช็คทั้งแผ่น 9.5" × 3.5" รวมต้นขั้วด้านซ้ายก่อนฉีก</b> ครอปชิดขอบกระดาษ ผู้ใช้แต่ละคนยังเปลี่ยนรูปเฉพาะแบบฟอร์มของตัวเองได้</p>
+    <p class="muted" style="margin-top:0;font-size:14px">ใช้เป็นภาพด้านหลังตอนตั้งค่าแบบฟอร์มและตอนดูตัวอย่างก่อนพิมพ์ (ไม่ถูกพิมพ์) — ควรเป็นภาพสแกน<b>เช็คทั้งแผ่น 9.5" × 3.5" รวมต้นขั้วด้านซ้ายก่อนฉีก</b> ครอปชิดขอบกระดาษ ผู้ใช้แต่ละคนยังเปลี่ยนรูปเฉพาะแบบฟอร์มของตัวเองได้</p>
     <div class="bank-pics">${S.chq.banks.filter((b) => b.active).map((b) => {
       const src = chequeBg(b.id);
       return `<div class="bank-pic" data-id="${b.id}"><div class="bank-pic-img">${src ? `<img src="${esc(src)}" alt="">` : '<span class="muted">ยังไม่มีภาพ</span>'}</div>
-        <div class="bank-pic-bar"><b>${esc(b.name)}</b><span class="muted" style="font-size:16px">${b.bg_image ? 'ภาพที่อัปโหลด' : BANK_BG[b.code] ? 'ภาพที่มากับระบบ' : ''}</span><span class="spacer"></span>
+        <div class="bank-pic-bar"><b>${esc(b.name)}</b><span class="muted" style="font-size:13px">${b.bg_image ? 'ภาพที่อัปโหลด' : BANK_BG[b.code] ? 'ภาพที่มากับระบบ' : ''}</span><span class="spacer"></span>
         <button class="btn btn-sm" data-a="pic">📷 เปลี่ยนรูป</button>${b.bg_image ? `<button class="btn btn-sm" data-a="pic-reset">↺ ${BANK_BG[b.code] ? 'ใช้ภาพที่มากับระบบ' : 'ลบภาพ'}</button>` : ''}</div></div>`;
     }).join('')}</div><input type="file" id="cb-pic" accept="image/*" hidden></div>`;
   const accForm = async (a) => {
