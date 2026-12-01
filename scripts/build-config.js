@@ -12,7 +12,7 @@ const env = process.env;
 
 fs.rmSync(dist, { recursive: true, force: true });
 fs.mkdirSync(dist, { recursive: true });
-for (const f of ['index.html', 'favicon.png']) fs.copyFileSync(path.join(root, f), path.join(dist, f));
+for (const f of ['index.html', 'favicon.png', 'favicon-cheque.png']) fs.copyFileSync(path.join(root, f), path.join(dist, f));
 for (const d of ['assets', 'fonts']) fs.cpSync(path.join(root, d), path.join(dist, d), { recursive: true });
 
 const cfg = { BACKEND: 'neon', API_URL: '/api/db' };

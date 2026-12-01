@@ -110,10 +110,9 @@ const SYSTEMS = {
   envelope: { name: 'ระบบพิมพ์ซองจดหมาย', en: 'Envelope Printing System', desc: 'ออกเลขหนังสือส่ง · พิมพ์ซองขาว / ซองน้ำตาล · รายงาน', home: () => (isAdmin() ? 'dashboard' : 'issue') },
   cheque: { name: 'ระบบพิมพ์เช็ค', en: 'Cheque Printing System', desc: 'ออกเช็ค · พิมพ์เช็คกรุงไทย / กสิกรไทย (AC / Non-AC) · รายงาน', home: () => 'chq-register' },
 };
-const SYS_ICON = {
-  envelope: `<svg viewBox="0 0 64 64" width="100%" height="100%" fill="none" stroke-linejoin="round"><rect x="6" y="14" width="52" height="36" rx="4" fill="#fff" stroke="currentColor" stroke-width="3"/><path d="M8 17l24 18 24-18" stroke="currentColor" stroke-width="3"/><rect x="40" y="20" width="12" height="9" rx="1" fill="#c9a24a"/></svg>`,
-  cheque: `<svg viewBox="0 0 64 64" width="100%" height="100%" fill="none" stroke-linecap="round"><rect x="4" y="16" width="56" height="32" rx="3" fill="#fff" stroke="currentColor" stroke-width="3"/><path d="M11 25h22M11 32h30M11 39h14" stroke="currentColor" stroke-width="2.5"/><rect x="40" y="35" width="15" height="7" rx="1" fill="#c9a24a"/><path d="M45 21l8 0" stroke="currentColor" stroke-width="2.5"/><path d="M8 46L20 18M13 46L25 18" stroke="#c9a24a" stroke-width="2"/></svg>`,
-};
+// โลโก้ของแต่ละระบบ (ใช้ทุกจุดที่แสดงโลโก้: เมนูซ้าย หน้าเลือกระบบ รายงานที่พิมพ์ ไอคอนแท็บ)
+const SYS_LOGO = { envelope: 'assets/logo.png', cheque: 'assets/logo-cheque.png' };
+const SYS_FAVICON = { envelope: 'favicon.png', cheque: 'favicon-cheque.png' };
 const allowedSystems = () => (isAdmin() ? ['envelope', 'cheque'] : [S.profile.perm_envelope !== false && 'envelope', S.profile.perm_cheque && 'cheque'].filter(Boolean));
 const SYS_KEY = 'envelope.app.system';
 
@@ -126,7 +125,8 @@ function renderNav() {
   $('#nav').innerHTML = section('staff', 'งานเจ้าหน้าที่', staff) + (isAdmin() ? section('admin', 'ผู้ดูแลระบบ', admin) : '');
   $('#brand-title').textContent = SYSTEMS[S.system].name;
   $('#brand-en').textContent = SYSTEMS[S.system].en;
-  $('#brand-icon').innerHTML = S.system === 'cheque' ? `<span class="brand-svg">${SYS_ICON.cheque}</span>` : '<img src="assets/logo.png" alt="">';
+  $('#brand-icon').innerHTML = `<img src="${SYS_LOGO[S.system]}" alt="${SYSTEMS[S.system].name}">`;
+  document.querySelector('link[rel="icon"]')?.setAttribute('href', SYS_FAVICON[S.system]);
   $('#sys-current').textContent = SYSTEMS[S.system].name.replace(/^ระบบ/, '');
   $('#page-sys').textContent = SYSTEMS[S.system].name;
   $('#foot-sys').textContent = SYSTEMS[S.system].name;
@@ -161,7 +161,7 @@ async function chooseSystem(cancellable = false) {
     grow: 'fullscreen', showConfirmButton: false, showCloseButton: cancellable, allowOutsideClick: false, allowEscapeKey: cancellable,
     customClass: { popup: 'sys-popup' },
     html: `<div class="sys-choose">
-      <div class="sys-brand"><img src="assets/logo.png" alt="">
+      <div class="sys-brand">${list.map((k) => `<img src="${SYS_LOGO[k]}" alt="${SYSTEMS[k].name}">`).join('')}
         <div><div class="sys-brand-th">สวัสดี ${esc(S.profile.full_name || S.profile.email)}</div>
         <div class="sys-brand-sub">กรุณาเลือกระบบงานที่ต้องการใช้งาน${S.settings.org_name ? ` · ${esc(S.settings.org_name)}` : ''}</div></div></div>
       <div class="sys-grid">${list.map((k) => {
@@ -169,7 +169,7 @@ async function chooseSystem(cancellable = false) {
         return `
         <button type="button" class="sys-card${here ? ' current' : ''}" data-sys="${k}">
           ${here ? '<span class="sys-here">ระบบที่ใช้งานอยู่</span>' : ''}
-          <span class="sys-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg></span>
+          <span class="sys-logo"><img src="${SYS_LOGO[k]}" alt=""></span>
           <span class="sys-th">${SYSTEMS[k].name}</span><span class="sys-en">${SYSTEMS[k].en}</span>
           <span class="sys-desc">${SYSTEMS[k].desc}</span>
           <span class="sys-go">${here ? '✓ กำลังใช้งานระบบนี้' : 'เข้าสู่ระบบงาน →'}</span>
@@ -1518,7 +1518,7 @@ async function viewReports() {
     const W = items.reduce((t, i) => t + i.white, 0), B = items.reduce((t, i) => t + i.brown, 0);
     const box = (label, v, unit) => `<div>${label}<b>${num(v)}</b>${unit}</div>`;
     printReport(`
-      <div class="rp-head"><img src="assets/logo.png" alt=""><div><h2>รายงานการพิมพ์ซองจดหมาย</h2><div>${esc(S.settings.org_name || '')}</div></div></div>
+      <div class="rp-head"><img src="${SYS_LOGO.envelope}" alt=""><div><h2>รายงานการพิมพ์ซองจดหมาย</h2><div>${esc(S.settings.org_name || '')}</div></div></div>
       <div class="rp-meta"><span><b>ช่วงเวลา:</b> ${esc(rangeText())}</span><span><b>ประเภทซอง:</b> ${ENV_FILTER[R.env]}</span></div>
       <div class="rp-sum">${box('จำนวนหนังสือ', items.length, 'ฉบับ')}${R.env !== 'brown' ? box('ซองขาว', W, 'ซอง') : ''}${R.env !== 'white' ? box('ซองน้ำตาล', B, 'ซอง') : ''}${R.env === 'all' ? box('รวม', W + B, 'ซอง') : ''}</div>
       ${itemsTable(items, R.env, true)}
@@ -3152,7 +3152,7 @@ async function viewChequeReport() {
     const normal = R.rows.filter((c) => c.status === 'normal');
     const filters = [R.account ? accName(Number(R.account)) : 'ทุกบัญชี', R.bank ? bankName(Number(R.bank)) : 'ทุกธนาคาร', { normal: 'สถานะปกติ', cancelled: 'สถานะยกเลิก', '': 'ทุกสถานะ' }[R.status]].join(' · ');
     printReport(`
-      <div class="rp-head"><img src="assets/logo.png" alt=""><div><h2>รายงานการจ่ายเช็ค</h2><div>${esc(S.settings.org_name || '')}</div></div></div>
+      <div class="rp-head"><img src="${SYS_LOGO.cheque}" alt=""><div><h2>รายงานการจ่ายเช็ค</h2><div>${esc(S.settings.org_name || '')}</div></div></div>
       <div class="rp-meta"><span><b>ช่วงเวลา:</b> ${esc(rangeText())}</span><span>${esc(filters)}</span></div>
       <div class="rp-sum"><div>จำนวน<b>${num(normal.length)}</b>ฉบับ</div><div>ยอดเงินรวม<b>${money(sumOf(normal))}</b>บาท</div><div>ยกเลิก<b>${num(R.rows.length - normal.length)}</b>ฉบับ</div></div>
       ${listTable(R.rows, true)}
