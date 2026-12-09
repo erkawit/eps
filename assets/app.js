@@ -4,7 +4,7 @@
 // =====================================================================
 import { api, IS_NEON, makeBackend } from './backend.js';
 import { CHEQUE, CHQ_ITEMS, chqItemDef, bahtText, money, renderCheque, resolveChequeLayout, defaultChequeLayout, chequePreset, CHEQUE_PRESETS, BANK_BG, chequePage, chequePageCss, SAMPLE_CHEQUE, CHQ_FONTS, chqFont, CHQ_SOURCES, chqSource, chqItemLabel, splitDateItem, FIELD_TYPES } from './cheque.js';
-import { ENVELOPES, ITEM_DEFS, itemDef, esc, renderEnvelope, fitEnvelopeText, pageCss, envSize, areaLine, SAMPLE_LETTER, resolveLayout, defaultLayout } from './envelope.js';
+import { ENVELOPES, ITEM_DEFS, itemDef, esc, renderEnvelope, fitEnvelopeText, pageCss, envSize, areaLine, SAMPLE_LETTER, resolveLayout, defaultLayout, permitText, postageText } from './envelope.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -14,7 +14,7 @@ const S = {
   sb: null, session: null, profile: null,
   settings: {}, books: [], titles: [], provinces: [],
   basket: [],
-  issue: { envelope: 'white', urgency: 'ปกติ', book_id: null, subject: '' },
+  issue: { envelope: 'white', urgency: 'ปกติ', book_id: null, subject: '', doc_no: null, auto: null }, // doc_no: number typed by the officer (null = use the running number)
   reg: null,
 };
 
@@ -459,6 +459,7 @@ window.addEventListener('hashchange', () => { if (S.profile) route(); });
 // =====================================================================
 async function viewIssue() {
   await reloadBooks();
+  S.issue.doc_no = null;
   const books = S.books.filter((b) => b.active);
   if (!books.some((b) => b.id === S.issue.book_id)) S.issue.book_id = books[0]?.id ?? null;
 
@@ -481,7 +482,17 @@ async function viewIssue() {
         <label>ชั้นความเร็ว<select id="opt-urgency">${URGENCY.map((u) => opt(u, u, S.issue.urgency)).join('')}</select></label>
         <div class="full"><label style="margin-bottom:4px">ขนาดซอง</label>${envSeg('opt-env', S.issue.envelope)}</div>
       </div>
-      <div class="next-no" id="next-no"></div>
+      <div class="next-no">
+        <div class="docno-row">
+          <label for="opt-docno">เลขที่หนังสือ</label>
+          <span class="docno-prefix" id="docno-prefix"></span>
+          <input id="opt-docno" type="number" min="1" step="1" inputmode="numeric" autocomplete="off" title="ระบบรันเลขให้อัตโนมัติ แก้ไขได้ถ้าเลขไม่ตรงกับทะเบียนจริง">
+          <button class="btn btn-sm btn-ghost hidden" id="docno-auto" type="button" title="กลับไปใช้เลขที่ระบบรันให้">↺ ใช้เลขอัตโนมัติ</button>
+        </div>
+        <div id="next-no"></div>
+      </div>
+      <div class="permit-row"><span>ช่องค่าฝากส่ง: ใบอนุญาตที่ <b id="permit-show"></b></span>
+        <button class="btn btn-sm" id="permit-edit" type="button">ตั้งค่าเลขที่ใบอนุญาต</button></div>
       <button class="btn btn-gold btn-block" id="btn-issue">ออกเลขหนังสือ</button>
     </div>
   </div>`;
@@ -530,9 +541,14 @@ async function viewIssue() {
   });
   $('#opt-subject').addEventListener('input', (e) => { S.issue.subject = e.target.value; });
   $('#opt-urgency').addEventListener('change', (e) => { S.issue.urgency = e.target.value; });
-  $('#opt-book').addEventListener('change', (e) => { S.issue.book_id = Number(e.target.value); renderBasket(); });
+  $('#opt-book').addEventListener('change', async (e) => { S.issue.book_id = Number(e.target.value); S.issue.doc_no = null; await loadAutoNo(); renderBasket(); });
+  $('#opt-docno').addEventListener('input', (e) => { S.issue.doc_no = e.target.value === '' ? '' : Number(e.target.value); renderBasket(); });
+  $('#docno-auto').addEventListener('click', () => { S.issue.doc_no = null; renderBasket(); });
+  $('#permit-edit').addEventListener('click', async () => { if (await permitForm()) renderPermit(); });
+  renderPermit();
   $$('input[name="opt-env"]').forEach((r) => r.addEventListener('change', (e) => { S.issue.envelope = e.target.value; }));
   $('#btn-issue').addEventListener('click', doIssue);
+  await loadAutoNo();
   renderBasket();
 }
 
@@ -544,8 +560,71 @@ function envSeg(name, sel) {
 function nextNumberOf(book) {
   if (!book) return null;
   const y = beYear();
-  return book.auto_reset && book.year < y ? { year: y, no: 1 } : { year: book.year, no: book.next_no };
+  const n = book.auto_reset && book.year < y ? { year: y, no: 1 } : { year: book.year, no: book.next_no };
+  // the server never re-uses a number, so the running number is at least (highest issued + 1)
+  if (S.issue.auto && S.issue.auto.book_id === book.id && S.issue.auto.year === n.year) n.no = Math.max(n.no, S.issue.auto.next);
+  return n;
 }
+
+/** Highest number already issued in the selected book/year → the running number offered on the issue page. */
+async function loadAutoNo() {
+  S.issue.auto = null;
+  const b = S.books.find((x) => x.id === S.issue.book_id); if (!b) return;
+  const y = b.auto_reset && b.year < beYear() ? beYear() : b.year;
+  try {
+    const rows = await must(S.sb.from('letters').select('doc_no').eq('book_id', b.id).eq('year', y).order('doc_no', { ascending: false }).limit(1));
+    S.issue.auto = { book_id: b.id, year: y, next: (rows[0]?.doc_no || 0) + 1 };
+  } catch { /* fall back to books.next_no */ }
+}
+
+/** The number after "/" for the first letter: what the officer typed, else the running number. */
+function issueStartNo(n) {
+  const d = S.issue.doc_no;
+  return d === null || d === undefined ? n.no : d;
+}
+
+function renderPermit() {
+  const el = $('#permit-show'); if (!el) return;
+  const p = permitText(S.settings);
+  el.textContent = p || 'ยังไม่ได้ตั้งค่า';
+  el.classList.toggle('muted', !p);
+}
+
+/** ตั้งค่าเลขที่ใบอนุญาต (ใบอนุญาตที่ ..../....) — any envelope user, saved in the settings table. */
+async function permitForm() {
+  const s = S.settings;
+  const r = await Swal.fire({
+    title: 'ตั้งค่าเลขที่ใบอนุญาต', width: 560, focusConfirm: false,
+    html: `<div class="swal-form">
+      <p class="full muted" style="margin:0;font-size:14px">ใช้แสดงในช่องค่าฝากส่งมุมขวาบนของซอง ในบรรทัด "ใบอนุญาตที่ ..../...."</p>
+      <label>เลขที่ (หน้า /)<input id="pm-no" value="${esc(s.permit_no || '')}" placeholder="เช่น 15"></label>
+      <label>ส่วนหลัง / (เช่น ปี พ.ศ.)<input id="pm-year" value="${esc(s.permit_year || '')}" placeholder="เช่น 2545"></label>
+      <div class="full"><label>ตัวอย่างบนซอง</label><div class="permit-preview" id="pm-prev"></div></div>
+    </div>`,
+    showCancelButton: true, confirmButtonText: 'บันทึก', cancelButtonText: 'ยกเลิก', reverseButtons: true,
+    didOpen: () => {
+      const paint = () => {
+        const t = { ...s, permit_no: $('#pm-no').value, permit_year: $('#pm-year').value };
+        $('#pm-prev').innerHTML = renderPostagePreview(t);
+      };
+      $('#pm-no').addEventListener('input', paint); $('#pm-year').addEventListener('input', paint); paint();
+    },
+    preConfirm: () => ({ no: val('pm-no'), year: val('pm-year') }),
+  });
+  if (!r.isConfirmed) return false;
+  try {
+    const rows = await must(S.sb.rpc('set_permit', { p_no: r.value.no || null, p_year: r.value.year || null }));
+    const row = Array.isArray(rows) ? rows[0] : rows;
+    S.settings = { ...S.settings, permit_no: row?.permit_no ?? (r.value.no || null), permit_year: row?.permit_year ?? (r.value.year || null) };
+    ok('บันทึกเลขที่ใบอนุญาตแล้ว');
+    return true;
+  } catch (e) { fail(e); return false; }
+}
+const renderPostagePreview = (s) => {
+  const t = (s.postage_text || '').trim();
+  if (!t) return '<span class="muted">ยังไม่มีข้อความช่องค่าฝากส่ง (ผู้ดูแลระบบตั้งได้ที่เมนูตั้งค่าหน่วยงาน)</span>';
+  return esc(postageText(s)).replace(/\n/g, '<br>');
+};
 
 function renderBasket() {
   const ol = $('#basket'); if (!ol) return;
@@ -558,10 +637,22 @@ function renderBasket() {
   $('#basket-count').textContent = `${S.basket.length} รายการ`;
   const b = S.books.find((x) => x.id === S.issue.book_id);
   const n = nextNumberOf(b);
+  const inp = $('#opt-docno');
+  $('#docno-prefix').textContent = b ? `${b.prefix}/` : '';
+  inp.disabled = !b;
+  if (b && (S.issue.doc_no === null || S.issue.doc_no === undefined) && document.activeElement !== inp) inp.value = n.no;
+  if (!b) inp.value = '';
+  const start = b ? issueStartNo(n) : null;
+  const valid = Number.isInteger(start) && start >= 1;
+  const edited = b && S.issue.doc_no !== null && S.issue.doc_no !== undefined && start !== n.no;
+  inp.classList.toggle('edited', !!edited);
+  $('#docno-auto').classList.toggle('hidden', !edited);
   $('#next-no').innerHTML = !b ? 'ยังไม่มีเล่มทะเบียน — ให้ผู้ดูแลระบบเพิ่มที่เมนู "เล่มทะเบียนเลขหนังสือ"'
-    : S.basket.length > 1 ? `เลขที่จะได้รับ: <b>${esc(b.prefix)}/${n.no}</b> ถึง <b>${esc(b.prefix)}/${n.no + S.basket.length - 1}</b> <span class="muted">(ปี ${n.year})</span>`
-      : `เลขถัดไป: <b>${esc(b.prefix)}/${n.no}</b> <span class="muted">(ปี ${n.year})</span>`;
-  $('#btn-issue').disabled = !S.basket.length || !b;
+    : !valid ? '<span class="text-danger">กรุณากรอกเลขที่หนังสือเป็นตัวเลขตั้งแต่ 1 ขึ้นไป</span>'
+      : (S.basket.length > 1 ? `เลขที่จะได้รับ: <b>${esc(b.prefix)}/${start}</b> ถึง <b>${esc(b.prefix)}/${start + S.basket.length - 1}</b>`
+        : `เลขที่จะได้รับ: <b>${esc(b.prefix)}/${start}</b>`)
+        + ` <span class="muted">(ปี ${n.year}${edited ? ` · เลขรันอัตโนมัติคือ ${n.no}` : ' · เลขรันอัตโนมัติ แก้ไขได้'})</span>`;
+  $('#btn-issue').disabled = !S.basket.length || !b || !valid;
   $('#btn-issue').textContent = S.basket.length ? `ออกเลขหนังสือ ${S.basket.length} รายการ` : 'ออกเลขหนังสือ';
 }
 
@@ -569,17 +660,34 @@ async function doIssue() {
   const b = S.books.find((x) => x.id === S.issue.book_id);
   if (!S.basket.length || !b) return;
   const env = ENVELOPES[S.issue.envelope];
+  const n = nextNumberOf(b);
+  const start = issueStartNo(n), end = start + S.basket.length - 1;
+  if (!Number.isInteger(start) || start < 1) return fail('กรุณากรอกเลขที่หนังสือเป็นตัวเลขตั้งแต่ 1 ขึ้นไป');
+  const manual = start !== n.no; // the officer changed the running number
+  if (manual) {
+    // tell the officer before asking to confirm (the server checks again when issuing)
+    try {
+      const used = await must(S.sb.from('letters').select('doc_number,doc_no,status,recipient_name').eq('book_id', b.id).eq('year', n.year).gte('doc_no', start).lte('doc_no', end).order('doc_no'));
+      if (used.length) {
+        return Swal.fire({ icon: 'error', title: 'เลขที่หนังสือซ้ำ', width: 620,
+          html: `เลขต่อไปนี้ถูกใช้แล้วในปี ${n.year}:<div class="issued-list" style="margin-top:8px">${used.map((x) => `<div><b>${esc(x.doc_number)}</b>${esc(x.recipient_name)}${x.status === 'cancelled' ? ' <span class="muted">(ยกเลิก)</span>' : ''}</div>`).join('')}</div>
+            <p style="margin-top:10px">กรุณาแก้เลขที่หนังสือ — เลขรันอัตโนมัติถัดไปคือ <b>${esc(b.prefix)}/${n.no}</b></p>` });
+      }
+    } catch { /* the server still refuses duplicates */ }
+  }
   const okGo = await ask(`ยืนยันออกเลข ${S.basket.length} รายการ?`,
-    `เล่มทะเบียน: <b>${esc(b.name)}</b><br>ชั้นความเร็ว: <b>${esc(S.issue.urgency)}</b><br>ซอง: <b>${env.label} ${env.size}</b>`,
+    `เลขที่: <b>${esc(b.prefix)}/${start}</b>${end > start ? ` ถึง <b>${esc(b.prefix)}/${end}</b>` : ''}${manual ? ' <span class="muted">(กรอกเอง)</span>' : ''}<br>เล่มทะเบียน: <b>${esc(b.name)}</b><br>ชั้นความเร็ว: <b>${esc(S.issue.urgency)}</b><br>ซอง: <b>${env.label} ${env.size}</b>`,
     { confirmButtonText: 'ออกเลข' });
   if (!okGo) return;
   try {
     loading('กำลังออกเลข...');
-    const rows = await must(S.sb.rpc('issue_letters', {
+    const args = {
       p_book_id: b.id, p_customer_ids: S.basket.map((c) => c.id),
       p_subject: S.issue.subject || null, p_urgency: S.issue.urgency, p_envelope: S.issue.envelope,
-    }));
-    S.basket = []; S.issue.subject = '';
+    };
+    if (manual) args.p_doc_no = start;
+    const rows = await must(S.sb.rpc('issue_letters', args));
+    S.basket = []; S.issue.subject = ''; S.issue.doc_no = null;
     await reloadBooks();
     const r = await Swal.fire({
       icon: 'success', title: `ออกเลขสำเร็จ ${rows.length} รายการ`, width: 620,
@@ -591,7 +699,10 @@ async function doIssue() {
     if (r.isConfirmed) { await printLetters(rows, S.issue.envelope); route(); }
     else if (r.isDenied) location.hash = 'register';
     else route();
-  } catch (e) { fail(e); }
+  } catch (e) {
+    fail(e);
+    try { await reloadBooks(); await loadAutoNo(); renderBasket(); } catch { /* keep the page as it is */ }
+  }
 }
 
 async function searchCustomers(text, limit = 40) {
@@ -1296,6 +1407,8 @@ async function viewSettings() {
               <button class="btn btn-sm btn-ghost" id="s-emblem-clear" type="button">ลบรูป</button></div></div>
           </div>
           <label class="full">ข้อความช่องค่าฝากส่ง (มุมขวาบน)<textarea id="s-postage_text" rows="3">${esc(s.postage_text || '')}</textarea></label>
+          ${F('permit_no', 'ใบอนุญาตที่ (เลขหน้า /)', s.permit_no)}${F('permit_year', 'ใบอนุญาต (ส่วนหลัง /)', s.permit_year)}
+          <p class="full muted" style="margin:0;font-size:13px">เลขที่ใบอนุญาตจะแทน "......../........" ในข้อความด้านบน (หรือพิมพ์ <code>{ใบอนุญาต}</code> ตรงตำแหน่งที่ต้องการ) — เจ้าหน้าที่แก้ไขเองได้ที่หน้า "ออกเลขหนังสือ"</p>
           <label class="full" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="s-show_postage" ${s.show_postage !== false ? 'checked' : ''}> แสดงช่องค่าฝากส่ง</label>
         </div></div>
       <div class="card"><div class="card-head"><h3>ตำแหน่งข้อความบนซอง</h3></div>
@@ -1319,6 +1432,7 @@ async function viewSettings() {
   const collect = () => {
     const d = { ...s };
     ['org_name', 'address', 'amphur', 'province', 'postcode', 'telephone', 'fax', 'recipient_prefix', 'postage_text', 'customer_prefix'].forEach((k) => { d[k] = $('#s-' + k).value; });
+    ['permit_no', 'permit_year'].forEach((k) => { d[k] = $('#s-' + k).value.trim() || null; });
     ['customer_length'].forEach((k) => { d[k] = Number($('#s-' + k).value || 0); });
     ['show_emblem', 'show_postage', 'customer_year'].forEach((k) => { d[k] = $('#s-' + k).checked; });
     return d;

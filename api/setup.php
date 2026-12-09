@@ -14,6 +14,8 @@ const REQUIRED_TABLES = ['settings', 'titles', 'provinces', 'postcodes', 'custom
 const LATER_COLUMNS = [
   ['cheque_banks', 'bg_image', 'MEDIUMTEXT NULL'],
   ['cheques', 'extra', 'LONGTEXT NULL'],
+  ['settings', 'permit_no', 'VARCHAR(50) NULL'],
+  ['settings', 'permit_year', 'VARCHAR(50) NULL'],
 ];
 function migrate_schema(PDO $pdo): void {
   foreach (LATER_COLUMNS as [$t, $c, $def]) {

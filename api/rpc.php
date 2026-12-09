@@ -41,6 +41,16 @@ function handle_rpc() {
         if ((int)$bk['auto_reset'] && $year < $cur) { $year = $cur; $next = 1; }
         // never re-use a number, even if an admin moved next_no backwards
         $next = max($next, (int)q_val('SELECT COALESCE(MAX(doc_no), 0) + 1 FROM letters WHERE book_id = ? AND year = ?', [$bk['id'], $year]));
+        $floor = $next; // the book's next_no is never moved below this
+        // the number after "/" typed (or accepted) by the officer on the issue page
+        $want = $a['p_doc_no'] ?? null;
+        if ($want !== null && $want !== '') {
+          if (!preg_match('/^\d+$/', (string)$want) || (int)$want < 1) throw new ApiError('เลขที่หนังสือต้องเป็นเลขจำนวนเต็มตั้งแต่ 1 ขึ้นไป');
+          $want = (int)$want;
+          $taken = q_all('SELECT doc_no FROM letters WHERE book_id = ? AND year = ? AND doc_no BETWEEN ? AND ? ORDER BY doc_no', [$bk['id'], $year, $want, $want + count($cids) - 1]);
+          if ($taken) throw new ApiError('เลขที่ ' . implode(', ', array_map(function ($r) use ($bk) { return $bk['prefix'] . '/' . $r['doc_no']; }, $taken)) . " ถูกใช้ไปแล้วในปี $year (รวมรายการที่ยกเลิก) กรุณาแก้เลขที่หนังสือ");
+          $next = $want;
+        }
         $cs = q_all('SELECT cu.*, pr.name AS province_name, t.name AS title_name FROM customers cu LEFT JOIN provinces pr ON pr.id = cu.province_id LEFT JOIN titles t ON t.id = cu.title_id WHERE cu.id IN (' . in_list($cids) . ')', $cids);
         $byId = []; foreach ($cs as $c) $byId[(int)$c['id']] = $c;
         $subject = trim((string)($a['p_subject'] ?? '')); $urg = (string)($a['p_urgency'] ?? 'ปกติ') ?: 'ปกติ'; $env = ($a['p_envelope'] ?? 'white') === 'brown' ? 'brown' : 'white';
@@ -55,9 +65,15 @@ function handle_rpc() {
           $next++;
         }
         if (!$new) throw new ApiError('ไม่พบข้อมูลผู้รับที่เลือก');
-        q('UPDATE books SET year = ?, next_no = ? WHERE id = ?', [$year, $next, $bk['id']]);
+        q('UPDATE books SET year = ?, next_no = ? WHERE id = ?', [$year, max($floor, $next), $bk['id']]);
         return fetch_rows('letters', 'SELECT * FROM letters WHERE id IN (' . in_list($new) . ') ORDER BY doc_no', $new);
       });
+    }
+    case 'set_permit': { // ใบอนุญาตที่ ..../.... — any envelope user may change it
+      require_envelope();
+      $no = trim((string)($a['p_no'] ?? '')); $yr = trim((string)($a['p_year'] ?? ''));
+      q('UPDATE settings SET permit_no = ?, permit_year = ?, updated_at = ? WHERE id = 1', [$no !== '' ? $no : null, $yr !== '' ? $yr : null, now_utc()]);
+      return fetch_rows('settings', 'SELECT * FROM settings WHERE id = 1', []);
     }
     case 'mark_printed': {
       require_envelope();
