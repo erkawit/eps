@@ -618,3 +618,13 @@ details.tree > details.tree, details.tree > .table-wrap { margin-left: 22px; }
 .swal-form label.radio-row { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; color: var(--text); cursor: pointer; }
 .swal-form label.radio-row input { width: auto; margin-top: 6px; }
 .swal-form label.radio-row:has(input:checked) { border-color: var(--navy); background: #f1f5fd; }
+
+/* ---- issue page: editable running number + permit number ---- */
+.docno-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.docno-row label { margin: 0; font-weight: 600; color: var(--g-navy-800); }
+.docno-row .docno-prefix { font-size: 17px; font-weight: 700; color: var(--g-navy-800); }
+.docno-row input { width: 120px; font-size: 17px; font-weight: 700; padding: 4px 8px; }
+.docno-row input.edited { border-color: var(--g-gold); background: #fff8e6; }
+.text-danger { color: #c0392b; }
+.permit-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 14px; margin: 0 0 12px; padding: 8px 12px; border: 1px dashed var(--line, #d9dee8); border-radius: 4px; }
+.permit-preview { border: 1px solid var(--line, #d9dee8); border-radius: 4px; padding: 8px 12px; text-align: center; font-size: 15px; line-height: 1.5; background: #fff; }

@@ -39,6 +39,10 @@ create table if not exists public.settings (
 -- upgrade path for databases created with an earlier version of this file
 alter table public.settings add column if not exists brown_orientation text default 'landscape';
 alter table public.settings add column if not exists recipient_prefix text default 'เรียน';
+-- postal permit number shown in the postage box: "ใบอนุญาตที่ <permit_no>/<permit_year>"
+-- (editable by envelope staff through public.set_permit, not only admins)
+alter table public.settings add column if not exists permit_no   text;
+alter table public.settings add column if not exists permit_year text;
 
 -- ---------------------------------------------------------------------
 -- 2) Master data
@@ -239,12 +243,16 @@ create trigger customers_bw before insert or update on public.customers
 -- ---------------------------------------------------------------------
 -- 6) Issue consecutive numbers (atomic — the book row is locked)
 -- ---------------------------------------------------------------------
+-- p_doc_no: the number after "/" for the first letter, typed (or accepted) by the
+-- officer on the issue page; null = next running number. The rest follow +1 each.
+drop function if exists public.issue_letters(int, bigint[], text, text, text);
 create or replace function public.issue_letters(
   p_book_id      int,
   p_customer_ids bigint[],
   p_subject      text default null,
   p_urgency      text default 'ปกติ',
-  p_envelope     text default 'white'
+  p_envelope     text default 'white',
+  p_doc_no       int  default null
 ) returns setof public.letters
 language plpgsql security definer set search_path = public as $$
 declare
@@ -254,6 +262,9 @@ declare
   me     text;
   new_id bigint;
   ids    bigint[] := '{}';
+  n      int;
+  last_no int;
+  taken  text;
 begin
   if not public.is_envelope_user() then
     raise exception 'ไม่มีสิทธิ์ใช้งานระบบพิมพ์ซอง กรุณาติดต่อผู้ดูแลระบบ';
@@ -274,6 +285,19 @@ begin
   -- never re-use a number, even if an admin moved next_no backwards
   b.next_no := greatest(b.next_no,
     (select coalesce(max(doc_no), 0) + 1 from public.letters where book_id = b.id and year = b.year));
+  last_no := b.next_no;  -- what the book's next_no must be at least, afterwards
+
+  if p_doc_no is not null then
+    if p_doc_no < 1 then raise exception 'เลขที่หนังสือต้องเป็นเลขจำนวนเต็มตั้งแต่ 1 ขึ้นไป'; end if;
+    n := array_length(p_customer_ids,1);
+    select string_agg(b.prefix || '/' || doc_no, ', ' order by doc_no) into taken
+      from public.letters
+     where book_id = b.id and year = b.year and doc_no between p_doc_no and p_doc_no + n - 1;
+    if taken is not null then
+      raise exception 'เลขที่ % ถูกใช้ไปแล้วในปี % (รวมรายการที่ยกเลิก) กรุณาแก้เลขที่หนังสือ', taken, b.year;
+    end if;
+    b.next_no := p_doc_no;
+  end if;
 
   select coalesce(full_name, email) into me from public.profiles where id = auth.uid();
 
@@ -302,7 +326,8 @@ begin
     raise exception 'ไม่พบข้อมูลผู้รับที่เลือก';
   end if;
 
-  update public.books set next_no = b.next_no where id = b.id;
+  -- a number typed lower than the running number fills a gap and does not move it back
+  update public.books set next_no = greatest(last_no, b.next_no) where id = b.id;
 
   return query select * from public.letters where id = any(ids) order by doc_no;
 end $$;
@@ -350,6 +375,18 @@ begin
   update public.letters set status = 'cancelled', cancel_reason = nullif(trim(p_reason),'')
    where id = p_id and (created_by = auth.uid() or public.is_admin());
   if not found then raise exception 'ยกเลิกได้เฉพาะเลขที่ตนเองออก (หรือผู้ดูแลระบบ)'; end if;
+end $$;
+
+-- postal permit number (ใบอนุญาตที่ ..../....) — any envelope user may change it
+create or replace function public.set_permit(p_no text, p_year text)
+returns public.settings language plpgsql security definer set search_path = public as $$
+declare s public.settings;
+begin
+  if not public.is_envelope_user() then raise exception 'ไม่มีสิทธิ์ใช้งานระบบพิมพ์ซอง'; end if;
+  update public.settings set permit_no = nullif(trim(p_no),''), permit_year = nullif(trim(p_year),''), updated_at = now()
+   where id = 1 returning * into s;
+  if not found then raise exception 'ยังไม่มีข้อมูลการตั้งค่าหน่วยงาน'; end if;
+  return s;
 end $$;
 
 -- fix recipient text printed on one envelope (number never changes)
@@ -470,7 +507,8 @@ create policy "profiles self" on public.profiles for select to authenticated usi
 drop policy if exists "profiles admin" on public.profiles;
 create policy "profiles admin" on public.profiles for update to authenticated using (public.is_admin()) with check (public.is_admin());
 
-grant execute on function public.issue_letters(int, bigint[], text, text, text) to authenticated;
+grant execute on function public.issue_letters(int, bigint[], text, text, text, int) to authenticated;
+grant execute on function public.set_permit(text, text) to authenticated;
 grant execute on function public.mark_printed(bigint[], text) to authenticated;
 grant execute on function public.cancel_letter(bigint, text) to authenticated;
 grant execute on function public.update_letter(bigint, text, text, text, text, text, text, text) to authenticated;

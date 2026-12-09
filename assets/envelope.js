@@ -160,7 +160,7 @@ function itemContent(key, it, letter, s, editor) {
     case 'org_area': return esc(`${areaLine(s.amphur, s.province)} ${s.postcode || ''}`.trim());
     case 'org_phone': return s.telephone ? `โทร. ${esc(s.telephone)}` : (editor ? 'โทร. ...' : '');
     case 'urgency': return letter.urgency && letter.urgency !== 'ปกติ' ? `<span class="env-stamp">${esc(letter.urgency)}</span>` : (editor ? '<span class="env-stamp">ด่วนที่สุด</span>' : '');
-    case 'postage': return s.postage_text ? nl2br(s.postage_text) : '';
+    case 'postage': { const t = postageText(s); return t ? nl2br(t) : ''; }
     case 'subject': return letter.subject ? `เรื่อง ${esc(letter.subject)}` : (editor ? 'เรื่อง ...' : '');
     case 'to': return `${prefix ? `<span class="env-to-label">${esc(prefix)}</span>` : ''}${esc(letter.recipient_name || '')}`;
     case 'to_address': return esc(letter.recipient_address || '');
@@ -170,6 +170,19 @@ function itemContent(key, it, letter, s, editor) {
       return it.boxes === false ? esc(pc) : `<span class="env-pc">${pc.split('').map((c) => `<span>${esc(c)}</span>`).join('')}</span>`;
     default: return key.startsWith('custom_') ? nl2br(it.text || '') : '';
   }
+}
+
+/** Postage-box text with the permit number filled in: {ใบอนุญาต} in the text, or else the
+ *  first dotted "......../........" is replaced by permit_no/permit_year (from the settings). */
+export function permitText(s) {
+  const no = String(s.permit_no || '').trim(), yr = String(s.permit_year || '').trim();
+  return no || yr ? `${no || '......'}/${yr || '......'}` : '';
+}
+export function postageText(s) {
+  const t = s.postage_text || '';
+  const p = permitText(s);
+  if (/\{ใบอนุญาต\}/.test(t)) return t.replace(/\{ใบอนุญาต\}/g, p || '......../........');
+  return p ? t.replace(/\.{2,}\s*\/\s*\.{2,}/, p) : t;
 }
 
 /** Returns the HTML for one envelope (one printed page). opts.editor shows placeholders for empty items. */

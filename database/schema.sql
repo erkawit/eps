@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS settings (
   brown_offset_y    DECIMAL(8,2) DEFAULT 0,
   brown_orientation VARCHAR(20)  DEFAULT 'landscape',
   recipient_prefix  VARCHAR(50)  DEFAULT 'เรียน',
+  permit_no         VARCHAR(50)  NULL,
+  permit_year       VARCHAR(50)  NULL,
   updated_at        DATETIME(3)  DEFAULT CURRENT_TIMESTAMP(3)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

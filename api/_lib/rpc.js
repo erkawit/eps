@@ -7,7 +7,8 @@ const { ApiError } = require('./db');
 
 // name → { args: {param: type}, ret: 'rows' | 'value' | 'void' }
 const FNS = {
-  issue_letters:          { ret: 'rows', args: { p_book_id: 'int', p_customer_ids: 'bigint[]', p_subject: 'text', p_urgency: 'text', p_envelope: 'text' } },
+  issue_letters:          { ret: 'rows', args: { p_book_id: 'int', p_customer_ids: 'bigint[]', p_subject: 'text', p_urgency: 'text', p_envelope: 'text', p_doc_no: 'int' } },
+  set_permit:             { ret: 'rows', args: { p_no: 'text', p_year: 'text' } },
   mark_printed:           { ret: 'value', args: { p_ids: 'bigint[]', p_envelope: 'text' } },
   cancel_letter:          { ret: 'void', args: { p_id: 'bigint', p_reason: 'text' } },
   update_letter:          { ret: 'void', args: { p_id: 'bigint', p_name: 'text', p_address: 'text', p_amphur: 'text', p_province: 'text', p_postcode: 'text', p_subject: 'text', p_urgency: 'text' } },
