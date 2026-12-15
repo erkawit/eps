@@ -28,6 +28,12 @@ const RULES = [
   'cheque_print_logs' => ['select' => 'chq', 'insert' => 'admin', 'update' => 'admin', 'delete' => 'admin'],
   'cheques'           => ['select' => 'chq', 'insert' => 'chq', 'update' => 'chq_normal', 'delete' => 'admin'],
   'cheque_forms'      => ['select' => 'chq', 'insert' => 'chq_own', 'update' => 'own', 'delete' => 'own'],
+  // ลายเซ็น: ทุกคนที่ใช้งานได้อ่านได้ (เพื่อแสดงในรายงาน) แต่บันทึก/แก้/ลบได้เฉพาะของตัวเอง
+  'user_signatures'   => ['select' => 'active', 'insert' => 'active_own', 'update' => 'own', 'delete' => 'own'],
+  // ใบฝากส่ง: อ่านจากตาราง เขียนผ่านคำสั่ง save_dispatch เท่านั้น (เก็บประวัติ + เหตุผลทุกครั้ง)
+  'dispatches'        => ['select' => 'env', 'insert' => 'none', 'update' => 'none', 'delete' => 'none'],
+  'dispatch_items'    => ['select' => 'env', 'insert' => 'none', 'update' => 'none', 'delete' => 'none'],
+  'dispatch_logs'     => ['select' => 'env', 'insert' => 'none', 'update' => 'none', 'delete' => 'none'],
 ];
 
 /** Returns extra WHERE conditions [sql, params] for this rule, or throws when not allowed. */
@@ -54,6 +60,7 @@ function rule_scope_inner(string $table, string $op): array {
     case 'self': return ['`id` = ?', [me_id()]];
     case 'own': return ['`user_id` = ?', [me_id()]];
     case 'env_own': if (!is_envelope_user()) $deny(); return ['', []];
+    case 'active_own': if (!is_active_user()) $deny(); return ['', []];
     case 'chq_own': if (!is_cheque_user()) $deny(); return ['', []];
     case 'chq_normal': if (!is_cheque_user()) $deny(); return ["`status` = 'normal'", []];
   }
@@ -212,11 +219,23 @@ function do_delete(string $table, array $ids): array {
   if (!$ids) return ['data' => []];
   $rows = rows_by_ids($table, $ids);
   $in = implode(',', array_fill(0, count($ids), '?'));
+  if ($table === 'profiles') guard_user_delete($rows);
   try {
     if ($table === 'profiles') q("DELETE FROM app_users WHERE id IN ($in)", $ids); // the login goes with the profile
     else q("DELETE FROM `$table` WHERE `id` IN ($in)", $ids);
   } catch (PDOException $e) { throw friendly_pdo($e); }
   return ['data' => $rows];
+}
+
+/** Admins may delete users, but never themselves or the last active administrator. */
+function guard_user_delete(array $rows): void {
+  $ids = array_map(function ($r) { return (string)$r['id']; }, $rows);
+  if (in_array((string)me_id(), $ids, true)) throw new ApiError('ลบบัญชีของตัวเองไม่ได้', 400);
+  $admins = array_filter($rows, function ($r) { return $r['role'] === 'admin' && $r['active']; });
+  if ($admins) {
+    $left = (int)q_val("SELECT COUNT(*) FROM profiles WHERE role = 'admin' AND active = 1 AND id NOT IN (" . implode(',', array_fill(0, count($ids), '?')) . ')', $ids);
+    if ($left < 1) throw new ApiError('ต้องมีผู้ดูแลระบบที่ใช้งานได้อย่างน้อย 1 คน', 400);
+  }
 }
 
 function rows_by_ids(string $table, array $ids): array {

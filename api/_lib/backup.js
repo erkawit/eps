@@ -6,7 +6,7 @@
 const zlib = require('zlib');
 const { ApiError } = require('./db');
 
-const TABLES = ['settings', 'titles', 'provinces', 'postcodes', 'customers', 'books', 'letters', 'print_logs', 'profiles', 'envelope_layouts', 'cheque_banks', 'cheque_accounts', 'cheques', 'cheque_forms', 'cheque_print_logs', 'backup_logs'];
+const TABLES = ['settings', 'titles', 'provinces', 'postcodes', 'customers', 'books', 'letters', 'print_logs', 'profiles', 'envelope_layouts', 'cheque_banks', 'cheque_accounts', 'cheques', 'cheque_forms', 'cheque_print_logs', 'backup_logs', 'user_signatures', 'dispatches', 'dispatch_items', 'dispatch_logs'];
 const PATH_RE = /^\d{4}\/\d{2}\/\d{2}\/backup_[0-9_-]+_(manual|auto)\.json\.gz$/;
 
 /** Bangkok wall-clock parts for a Date. */

@@ -59,8 +59,8 @@ function handle_rpc() {
           if (!isset($byId[$cid])) continue;
           $c = $byId[$cid];
           $name = trim(((int)$c['title_id'] > 0 && $c['title_name'] ? $c['title_name'] . ' ' : '') . $c['name']);
-          q('INSERT INTO letters (book_id, year, doc_no, doc_number, customer_id, recipient_name, recipient_address, recipient_amphur, recipient_province, recipient_postcode, subject, urgency, envelope, created_by, created_by_name, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-            [$bk['id'], $year, $next, $bk['prefix'] . '/' . $next, $cid, $name, $c['address'], $c['amphur'], ($c['province_name'] === '-' ? null : $c['province_name']), $c['postcode'], $subject !== '' ? $subject : null, $urg, $env, me_id(), me_name(), now_utc()]);
+          q('INSERT INTO letters (book_id, year, doc_no, doc_number, customer_id, recipient_name, recipient_address, recipient_amphur, recipient_province, recipient_postcode, recipient_code, subject, urgency, envelope, created_by, created_by_name, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            [$bk['id'], $year, $next, $bk['prefix'] . '/' . $next, $cid, $name, $c['address'], $c['amphur'], ($c['province_name'] === '-' ? null : $c['province_name']), $c['postcode'], $c['code'], $subject !== '' ? $subject : null, $urg, $env, me_id(), me_name(), now_utc()]);
           $new[] = (int)db()->lastInsertId();
           $next++;
         }
@@ -74,6 +74,10 @@ function handle_rpc() {
       $no = trim((string)($a['p_no'] ?? '')); $yr = trim((string)($a['p_year'] ?? ''));
       q('UPDATE settings SET permit_no = ?, permit_year = ?, updated_at = ? WHERE id = 1', [$no !== '' ? $no : null, $yr !== '' ? $yr : null, now_utc()]);
       return fetch_rows('settings', 'SELECT * FROM settings WHERE id = 1', []);
+    }
+    case 'save_dispatch': { // ใบฝากส่งไปรษณีย์ — same rules as public.save_dispatch (neon/01_schema.sql)
+      require_envelope();
+      return save_dispatch($a);
     }
     case 'mark_printed': {
       require_envelope();
@@ -167,4 +171,112 @@ function handle_rpc() {
     }
   }
   throw new ApiError("ไม่รู้จักคำสั่ง $fn", 404);
+}
+
+// ---------------------------------------------------------------------
+//  ใบฝากส่งสิ่งของทางไปรษณีย์ (ลงทะเบียน / EMS)
+//  action: draft | confirm | edit (ต้องมีเหตุผล) | cancel (ต้องมีเหตุผล) | discard
+// ---------------------------------------------------------------------
+function dispatch_snapshot(int $id): array {
+  $d = q_one('SELECT * FROM dispatches WHERE id = ?', [$id]);
+  $items = fetch_rows('dispatch_items', 'SELECT * FROM dispatch_items WHERE dispatch_id = ? ORDER BY seq', [$id]);
+  foreach ($items as &$i) unset($i['dispatch_id'], $i['created_at']);
+  return ['dispatch' => $d ? row_out('dispatches', $d) : null, 'items' => $items];
+}
+function dispatch_log(int $id, string $action, ?string $reason, ?array $before): void {
+  q('INSERT INTO dispatch_logs (dispatch_id, action, reason, before_data, after_data, changed_by, changed_by_name, created_at) VALUES (?,?,?,?,?,?,?,?)', [
+    $id, $action, $reason, $before === null ? null : json_encode($before, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+    json_encode(dispatch_snapshot($id), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), me_id(), me_name(), now_utc()]);
+}
+function save_dispatch(array $a): array {
+  $action = (string)($a['p_action'] ?? '');
+  if (!in_array($action, ['draft', 'confirm', 'edit', 'cancel', 'discard'], true)) throw new ApiError('คำสั่งไม่ถูกต้อง');
+  $data = $a['p_data'] ?? [];
+  if (is_string($data)) $data = json_decode($data, true) ?: [];
+  if (!is_array($data)) $data = [];
+  $reason = trim((string)($a['p_reason'] ?? ''));
+  $pid = isset($a['p_id']) && $a['p_id'] !== null && $a['p_id'] !== '' ? (int)$a['p_id'] : null;
+  return tx(function () use ($action, $data, $reason, $pid) {
+    $me = me_name(); $now = now_utc();
+    if ($pid === null) {
+      if (!in_array($action, ['draft', 'confirm'], true)) throw new ApiError('ไม่พบใบฝากส่ง');
+      q("INSERT INTO dispatches (status, dispatch_date, created_by, created_by_name, created_at) VALUES ('draft', ?, ?, ?, ?)", [bkk_parts()['ce'], me_id(), $me, $now]);
+      $pid = (int)db()->lastInsertId();
+    }
+    $d = q_one('SELECT * FROM dispatches WHERE id = ? FOR UPDATE', [$pid]);
+    if (!$d) throw new ApiError('ไม่พบใบฝากส่ง (อาจถูกลบหรือยืนยันไปแล้ว)');
+    $before = null;
+    if (in_array($action, ['draft', 'confirm', 'discard'], true)) {
+      if ($d['status'] !== 'draft') throw new ApiError('ใบฝากส่งนี้ยืนยันแล้ว — แก้ไขได้จากหน้าประวัติใบฝากส่ง (ต้องระบุเหตุผล)');
+      if ((string)$d['created_by'] !== (string)me_id() && !is_admin()) throw new ApiError('รายการรอยืนยันนี้เป็นของผู้ใช้อื่น');
+      if ($action === 'discard') { q('DELETE FROM dispatches WHERE id = ?', [$pid]); return []; }
+    } else {
+      if ($d['status'] !== 'confirmed') throw new ApiError('แก้ไข/ยกเลิกได้เฉพาะใบฝากส่งที่ยืนยันแล้ว');
+      if ($reason === '') throw new ApiError('กรุณาระบุเหตุผลการแก้ไข');
+      $before = dispatch_snapshot($pid);
+      if ($action === 'cancel') {
+        q("UPDATE dispatches SET status = 'cancelled', cancel_reason = ?, updated_at = ?, updated_by_name = ?, edit_count = edit_count + 1 WHERE id = ?", [$reason, $now, $me, $pid]);
+        dispatch_log($pid, 'cancel', $reason, $before);
+        return fetch_rows('dispatches', 'SELECT * FROM dispatches WHERE id = ?', [$pid]);
+      }
+    }
+
+    // ---- items (replace the whole list when given) ----
+    if (array_key_exists('items', $data)) {
+      if (!is_array($data['items'])) throw new ApiError('รายการไม่ถูกต้อง');
+      $seen = []; $dups = []; $rows = [];
+      foreach (array_values($data['items']) as $k => $it) {
+        $it = (array)$it;
+        $svc = (string)($it['service'] ?? '');
+        $no = strtoupper(trim((string)($it['tracking_no'] ?? '')));
+        $name = trim((string)($it['recipient_name'] ?? ''));
+        if (!in_array($svc, ['registered', 'ems'], true)) throw new ApiError('ประเภทบริการต้องเป็น ลงทะเบียน หรือ EMS');
+        if (!preg_match('/^[A-Z]{2}\d{9}[A-Z]{2}$/', $no)) throw new ApiError('เลขที่บริการ "' . ($it['tracking_no'] ?? '') . '" ไม่ถูกต้อง (13 หลัก เช่น RJ310847607TH)');
+        if ($name === '') throw new ApiError("กรุณาระบุผู้รับของเลขที่ $no");
+        if (isset($seen[$no])) $dups[$no] = 1;
+        $seen[$no] = 1;
+        $cid = (int)($it['customer_id'] ?? 0);
+        $t = function ($k) use ($it) { $v = trim((string)($it[$k] ?? '')); return $v === '' ? null : $v; };
+        $rows[] = [$pid, $k + 1, $cid > 0 ? $cid : null, $t('customer_code'), $name, $t('postcode'), $svc, $no, $t('sender_refs'), $t('scanned_by_name') ?? $me, $now];
+      }
+      if ($dups) throw new ApiError('เลขที่บริการซ้ำในใบฝากส่งเดียวกัน: ' . implode(', ', array_keys($dups)));
+      q('DELETE FROM dispatch_items WHERE dispatch_id = ?', [$pid]);
+      foreach ($rows as $r) {
+        if ($r[2] !== null && !q_val('SELECT COUNT(*) FROM customers WHERE id = ?', [$r[2]])) $r[2] = null; // recipient deleted meanwhile
+        q('INSERT INTO dispatch_items (dispatch_id, seq, customer_id, customer_code, recipient_name, postcode, service, tracking_no, sender_refs, scanned_by_name, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)', $r);
+      }
+    }
+
+    // ---- header ----
+    $date = !empty($data['dispatch_date']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$data['dispatch_date']) ? (string)$data['dispatch_date'] : substr((string)$d['dispatch_date'], 0, 10);
+    $round = array_key_exists('round_no', $data) ? (($data['round_no'] === null || $data['round_no'] === '') ? null : (int)$data['round_no']) : ($d['round_no'] === null ? null : (int)$d['round_no']);
+    $signer = array_key_exists('signer_id', $data) ? (trim((string)$data['signer_id']) ?: null) : $d['signer_id'];
+    $note = array_key_exists('note', $data) ? (trim((string)$data['note']) ?: null) : $d['note'];
+    if (in_array($action, ['confirm', 'edit'], true)) {
+      if (!(int)q_val('SELECT COUNT(*) FROM dispatch_items WHERE dispatch_id = ?', [$pid])) throw new ApiError('ยังไม่มีรายการในใบฝากส่ง');
+      $other = q_all("SELECT DISTINCT i.tracking_no, o.dispatch_date, o.round_no FROM dispatch_items i JOIN dispatches o ON o.id = i.dispatch_id
+        WHERE o.status = 'confirmed' AND o.id <> ? AND i.tracking_no IN (SELECT tracking_no FROM dispatch_items WHERE dispatch_id = ?)", [$pid, $pid]);
+      if ($other) throw new ApiError('เลขที่บริการนี้อยู่ในใบฝากส่งอื่นแล้ว: ' . implode(', ', array_map(function ($r) {
+        [$y, $m, $dd] = explode('-', substr((string)$r['dispatch_date'], 0, 10));
+        return $r['tracking_no'] . " (ใบฝากส่งวันที่ $dd/$m/" . ((int)$y + 543) . ($r['round_no'] !== null ? ' ครั้งที่ ' . $r['round_no'] : '') . ')';
+      }, $other)));
+      if (!$signer) $signer = me_id();
+      if ($round === null && $action === 'confirm') {
+        $round = (int)q_val("SELECT COALESCE(MAX(round_no), 0) + 1 FROM dispatches WHERE status = 'confirmed' AND DATE_FORMAT(dispatch_date, '%Y-%m') = ?", [substr($date, 0, 7)]);
+      }
+    }
+    $sname = null; $spos = null;
+    if ($signer) {
+      $s = q_one('SELECT p.full_name, p.email, s.sign_name, s.position FROM profiles p LEFT JOIN user_signatures s ON s.user_id = p.id WHERE p.id = ?', [$signer]);
+      if ($s) { $sname = trim((string)$s['sign_name']) ?: ($s['full_name'] ?: $s['email']); $spos = trim((string)$s['position']) ?: null; }
+    }
+    $cnt = q_one("SELECT COUNT(*) n, COALESCE(SUM(service = 'registered'), 0) r, COALESCE(SUM(service = 'ems'), 0) e FROM dispatch_items WHERE dispatch_id = ?", [$pid]);
+    $confirm = $action === 'confirm';
+    q('UPDATE dispatches SET dispatch_date = ?, round_no = ?, note = ?, signer_id = ?, signer_name = ?, signer_position = ?, item_count = ?, registered_count = ?, ems_count = ?,
+        status = ' . ($confirm ? "'confirmed'" : 'status') . ', confirmed_at = ' . ($confirm ? '?' : 'confirmed_at') . ', confirmed_by_name = ' . ($confirm ? '?' : 'confirmed_by_name') . ',
+        edit_count = edit_count + ?, updated_at = ?, updated_by_name = ? WHERE id = ?',
+      array_merge([$date, $round, $note, $signer, $sname, $spos, (int)$cnt['n'], (int)$cnt['r'], (int)$cnt['e']], $confirm ? [$now, $me] : [], [$action === 'edit' ? 1 : 0, $now, $me, $pid]));
+    if (in_array($action, ['confirm', 'edit'], true)) dispatch_log($pid, $action, $reason !== '' ? $reason : null, $before);
+    return fetch_rows('dispatches', 'SELECT * FROM dispatches WHERE id = ?', [$pid]);
+  });
 }

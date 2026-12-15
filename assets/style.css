@@ -628,3 +628,80 @@ details.tree > details.tree, details.tree > .table-wrap { margin-left: 22px; }
 .text-danger { color: #c0392b; }
 .permit-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 14px; margin: 0 0 12px; padding: 8px 12px; border: 1px dashed var(--line, #d9dee8); border-radius: 4px; }
 .permit-preview { border: 1px solid var(--line, #d9dee8); border-radius: 4px; padding: 8px 12px; text-align: center; font-size: 15px; line-height: 1.5; background: #fff; }
+
+/* ===================== บาร์โค้ดรหัสผู้รับบนซอง ===================== */
+.env-i-barcode { line-height: 1; text-align: center; }
+.env-i-barcode .bc-svg { display: block; }
+.env-bc-text { display: block; font-family: 'TH SarabunPSK', sans-serif; letter-spacing: .6mm; margin-top: .4mm; white-space: nowrap; }
+.env-i-barcode .env-ph { font-size: 9pt; }
+
+/* ===================== ลายเซ็นอิเล็กทรอนิกส์ ===================== */
+.sig-edit { text-align: left; }
+.sig-pad { width: 100%; height: auto; aspect-ratio: 700 / 220; border: 1px dashed #8a94ad; border-radius: var(--radius); background: #fff linear-gradient(transparent calc(100% - 46px), #d8dfeb calc(100% - 46px), #d8dfeb calc(100% - 45px), transparent calc(100% - 45px)); touch-action: none; cursor: crosshair; display: block; }
+.sig-preview-wrap { margin-top: 10px; }
+.sig-preview { min-height: 70px; border: 1px solid var(--line); border-radius: var(--radius); display: grid; place-items: center; padding: 6px; background: repeating-conic-gradient(#f4f6fa 0 25%, #fff 0 50%) 0 0 / 14px 14px; }
+.sig-preview img { max-height: 90px; max-width: 100%; }
+.rp-signer { text-align: center; }
+.rp-sig-slot { display: inline-block; min-width: 40mm; vertical-align: bottom; }
+.rp-sig-img { height: 14mm; max-width: 50mm; object-fit: contain; vertical-align: bottom; }
+
+/* ===================== ยิงบาร์โค้ด / ใบฝากส่ง ===================== */
+.dsp-banner { background: var(--warn-soft); border: 1px solid var(--g-gold); color: var(--warn); border-radius: var(--radius); padding: 10px 14px; margin-bottom: 14px; }
+.dsp-steps { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(250px, .8fr) minmax(0, 1.2fr); gap: 14px; }
+.dsp-step { display: flex; gap: 10px; border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; background: #fbfcfe; transition: border-color .15s, box-shadow .15s; }
+.dsp-step.active { border-color: var(--g-gold); background: #fff; box-shadow: 0 0 0 3px rgba(184, 150, 62, .15); }
+.dsp-num { flex: none; width: 30px; height: 30px; border-radius: 50%; background: var(--g-navy-700); color: #fff; display: grid; place-items: center; font-weight: 700; }
+.dsp-body { flex: 1; min-width: 0; }
+.dsp-body > label { display: block; margin-bottom: 6px; }
+.dsp-inrow { display: flex; gap: 6px; }
+.dsp-input { font-size: 20px !important; font-weight: 600; letter-spacing: .5px; padding: 8px 10px !important; }
+.dsp-cust { margin-top: 8px; padding: 10px 12px; border-radius: var(--radius); background: var(--g-navy-50); border-left: 4px solid var(--g-navy-700); line-height: 1.45; }
+.dsp-cust.empty-cust { background: #f6f7f9; border-left-color: #c9d2df; color: var(--muted); }
+.dsp-cust.bad { background: var(--bad-soft); border-left-color: var(--g-danger); color: var(--g-danger); }
+.dsp-cust-name { font-size: 17px; font-weight: 700; color: var(--g-navy-800); }
+.dsp-svc { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.dsp-svc-btn { font: inherit; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 14px 6px; border: 2px solid #c9d2df; border-radius: 8px; background: #fff; color: var(--g-navy-800); font-weight: 700; font-size: 17px; cursor: pointer; white-space: nowrap; }
+.dsp-svc-btn span { font-size: 26px; line-height: 1; }
+.dsp-svc-btn small { font-weight: 400; color: var(--muted); font-size: 12px; }
+.dsp-svc-btn:hover:not(:disabled), .dsp-svc-btn:focus-visible { border-color: var(--g-gold); outline: none; }
+.dsp-svc-btn.on { background: var(--g-navy-700); border-color: var(--g-navy-700); color: #fff; }
+.dsp-svc-btn.on small { color: #d7def0; }
+.dsp-svc-btn:disabled { opacity: .45; cursor: not-allowed; }
+.dsp-msg { min-height: 22px; font-size: 14px; margin: 2px 0 6px; }
+.dsp-msg.ok { color: var(--ok); } .dsp-msg.bad { color: var(--g-danger); font-weight: 600; } .dsp-msg.warn { color: var(--warn); }
+.dsp-chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; font-size: 13px; margin-top: 4px; }
+.chip { font: inherit; font-size: 13px; border: 1px solid #c9d2df; background: #fff; border-radius: 999px; padding: 1px 9px; cursor: pointer; color: var(--g-navy-800); }
+.chip small { color: var(--muted); }
+.chip.on { background: var(--g-navy-700); border-color: var(--g-navy-700); color: #fff; }
+.chip.on small { color: #d7def0; }
+.dsp-list code { font-size: 14px; font-weight: 600; color: var(--g-navy-800); background: none; }
+.dsp-list tr.dsp-new td { animation: dspFlash 1.6s ease-out; }
+@keyframes dspFlash { from { background: #fff4cc; } to { background: transparent; } }
+@media (max-width: 1100px) { .dsp-steps { grid-template-columns: 1fr; } }
+.dsp-log { text-align: left; max-height: 62vh; overflow: auto; }
+.dsp-log-item { border-left: 3px solid var(--g-gold); padding: 6px 10px; margin-bottom: 10px; background: #fbfcfe; }
+.dsp-log-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.dsp-log-head .btn { margin-left: auto; }
+.dsp-log-reason { margin-top: 3px; color: var(--g-navy-800); }
+.dsp-log ul { margin: 4px 0 0; padding-left: 20px; font-size: 14px; }
+.dsp-log .d-add { color: var(--ok); } .dsp-log .d-del { color: var(--g-danger); }
+.dsp-preview { overflow: auto; max-height: 72vh; background: #e9edf3; padding: 12px; text-align: left; }
+.dsp-paper { background: #fff; width: 271mm; margin: 0 auto; padding: 10mm 12mm; box-shadow: 0 2px 10px rgba(0,0,0,.15); }
+
+/* ใบฝากส่ง (พิมพ์ A4 แนวนอน — ตามแบบฟอร์มเดิมของที่ทำการไปรษณีย์) */
+.dsp-report { font-family: 'TH SarabunPSK', sans-serif; font-size: 16pt; color: #000; line-height: 1.25; }
+.dsp-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 10mm; margin-bottom: 5mm; }
+.dsp-head-l { padding-left: 2mm; }
+.dsp-head-l .dsp-intro { padding-left: 4mm; }
+.dsp-head-r { min-width: 105mm; }
+.dsp-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.dsp-table th, .dsp-table td { border: 1px solid #000; padding: .4mm 1.5mm; font-size: 15pt; background: #fff; color: #000; position: static; overflow-wrap: anywhere; }
+.dsp-table th { font-weight: 400; text-align: center; line-height: 1.15; box-shadow: none; white-space: normal; vertical-align: middle; z-index: auto; }
+.dsp-table td { height: 9mm; }
+.dsp-table td.c { text-align: center; white-space: nowrap; }
+.dsp-table tr { break-inside: avoid; }
+.dsp-total { font-size: 13pt; margin-top: 1.5mm; color: #333; }
+.dsp-signs { display: flex; justify-content: flex-end; gap: 22mm; margin-top: 6mm; break-inside: avoid; text-align: center; }
+.dsp-sign { min-width: 70mm; }
+.dsp-sig-img { display: block; height: 16mm; max-width: 60mm; object-fit: contain; margin: 1mm auto 0; }
+.dsp-sig-blank { height: 17mm; }

@@ -7,8 +7,8 @@ declare(strict_types=1);
 const APP_ROOT = __DIR__ . '/..';
 const CFG_FILE = APP_ROOT . '/private/config.php';
 const BACKUP_DIR = APP_ROOT . '/private/backups';
-const JSON_COLS = ['layout', 'row_counts', 'extra'];
-const BACKUP_TABLES = ['settings', 'titles', 'provinces', 'postcodes', 'customers', 'books', 'letters', 'print_logs', 'profiles', 'envelope_layouts', 'cheque_banks', 'cheque_accounts', 'cheques', 'cheque_forms', 'cheque_print_logs', 'backup_logs'];
+const JSON_COLS = ['layout', 'row_counts', 'extra', 'before_data', 'after_data'];
+const BACKUP_TABLES = ['settings', 'titles', 'provinces', 'postcodes', 'customers', 'books', 'letters', 'print_logs', 'profiles', 'envelope_layouts', 'cheque_banks', 'cheque_accounts', 'cheques', 'cheque_forms', 'cheque_print_logs', 'backup_logs', 'user_signatures', 'dispatches', 'dispatch_items', 'dispatch_logs'];
 
 class ApiError extends Exception {
   public $status;

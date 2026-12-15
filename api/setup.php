@@ -16,12 +16,29 @@ const LATER_COLUMNS = [
   ['cheques', 'extra', 'LONGTEXT NULL'],
   ['settings', 'permit_no', 'VARCHAR(50) NULL'],
   ['settings', 'permit_year', 'VARCHAR(50) NULL'],
+  ['settings', 'dispatch_to', "VARCHAR(255) DEFAULT 'หัวหน้าที่ทำการไปรษณีย์อุดรธานี'"],
+  ['settings', 'dispatch_org', 'VARCHAR(255) NULL'],
+  ['settings', 'dispatch_post', "VARCHAR(255) DEFAULT 'ปท.อุดรธานี 41000'"],
+  ['letters', 'recipient_code', 'VARCHAR(50) NULL'],
 ];
+/** Tables added in later versions — created from database/schema.sql when missing. */
+const LATER_TABLES = ['user_signatures', 'dispatches', 'dispatch_items', 'dispatch_logs'];
 function migrate_schema(PDO $pdo): void {
   foreach (LATER_COLUMNS as [$t, $c, $def]) {
     $st = $pdo->prepare('SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?');
     $st->execute([$t, $c]);
-    if (!(int)$st->fetchColumn()) $pdo->exec("ALTER TABLE `$t` ADD COLUMN `$c` $def");
+    if (!(int)$st->fetchColumn()) {
+      $pdo->exec("ALTER TABLE `$t` ADD COLUMN `$c` $def");
+      // letters issued before the barcode existed: take the recipient code from the customer
+      if ($t === 'letters' && $c === 'recipient_code') $pdo->exec('UPDATE letters l JOIN customers c ON c.id = l.customer_id SET l.recipient_code = c.code WHERE l.recipient_code IS NULL');
+    }
+  }
+  $have = $pdo->query('SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE()')->fetchAll(PDO::FETCH_COLUMN);
+  $missing = array_diff(LATER_TABLES, $have);
+  if ($missing) {
+    foreach (split_sql((string)file_get_contents(DB_DIR . '/schema.sql')) as $st) {
+      if (preg_match('/^CREATE TABLE IF NOT EXISTS\s+`?([a-z_]+)`?/i', $st, $m) && in_array($m[1], $missing, true)) $pdo->exec($st);
+    }
   }
 }
 

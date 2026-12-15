@@ -29,6 +29,12 @@ const RULES = {
   cheque_print_logs: { select: 'chq', insert: 'admin', update: 'admin', delete: 'admin' },
   cheques:           { select: 'chq', insert: 'chq', update: 'chq_normal', delete: 'admin' },
   cheque_forms:      { select: 'chq', insert: 'chq_own', update: 'own', delete: 'own' },
+  // signatures: readable by every active user (shown on reports), written only by their owner
+  user_signatures:   { select: 'active', insert: 'active_own', update: 'own', delete: 'own' },
+  // postal dispatch lists: read here, written only through rpc save_dispatch (history + reason)
+  dispatches:        { select: 'env', insert: 'none', update: 'none', delete: 'none' },
+  dispatch_items:    { select: 'env', insert: 'none', update: 'none', delete: 'none' },
+  dispatch_logs:     { select: 'env', insert: 'none', update: 'none', delete: 'none' },
 };
 
 const perms = (me) => {
@@ -89,7 +95,7 @@ function scopeFor(table, op, me, sql) {
     throw new ApiError('ไม่มีสิทธิ์ทำรายการนี้ (กรุณาติดต่อผู้ดูแลระบบ)', 403, '42501');
   };
   switch (rule) {
-    case 'active': return P.active ? '' : deny();
+    case 'active': case 'active_own': return P.active ? '' : deny();
     case 'env': case 'env_own': return P.env ? '' : deny();
     case 'chq': case 'chq_own': return P.chq ? '' : deny();
     case 'self': return `"id" = ${sql.p(me.id)}`;
@@ -223,6 +229,12 @@ async function handleQuery(c, me, b) {
   if (table === 'profiles') {
     // the login goes with the profile (profiles.id → auth.users on delete cascade)
     const rows = (await c.query(`select * from ${T}${where}`, sql.params)).rows;
+    // never yourself, never the last active administrator
+    if (rows.some((r) => r.id === me.id)) throw new ApiError('ลบบัญชีของตัวเองไม่ได้');
+    if (rows.some((r) => r.role === 'admin' && r.active)) {
+      const left = Number((await c.query("select count(*) as n from public.profiles where role = 'admin' and active and not (id = any($1::uuid[]))", [rows.map((r) => r.id)])).rows[0].n);
+      if (left < 1) throw new ApiError('ต้องมีผู้ดูแลระบบที่ใช้งานได้อย่างน้อย 1 คน');
+    }
     if (rows.length) await c.query('delete from auth.users where id = any($1::uuid[])', [rows.map((r) => r.id)]);
     return { data: rows };
   }

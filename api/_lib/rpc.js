@@ -9,6 +9,7 @@ const { ApiError } = require('./db');
 const FNS = {
   issue_letters:          { ret: 'rows', args: { p_book_id: 'int', p_customer_ids: 'bigint[]', p_subject: 'text', p_urgency: 'text', p_envelope: 'text', p_doc_no: 'int' } },
   set_permit:             { ret: 'rows', args: { p_no: 'text', p_year: 'text' } },
+  save_dispatch:          { ret: 'rows', args: { p_id: 'bigint', p_action: 'text', p_data: 'jsonb', p_reason: 'text' } },
   mark_printed:           { ret: 'value', args: { p_ids: 'bigint[]', p_envelope: 'text' } },
   cancel_letter:          { ret: 'void', args: { p_id: 'bigint', p_reason: 'text' } },
   update_letter:          { ret: 'void', args: { p_id: 'bigint', p_name: 'text', p_address: 'text', p_amphur: 'text', p_province: 'text', p_postcode: 'text', p_subject: 'text', p_urgency: 'text' } },
@@ -29,7 +30,8 @@ async function handleRpc(c, me, b) {
   const params = []; const named = [];
   for (const [k, type] of Object.entries(def.args)) {
     if (!(k in a)) continue; // use the function's default
-    params.push(a[k] === undefined ? null : a[k]);
+    const v = a[k] === undefined ? null : a[k];
+    params.push(/^jsonb?$/.test(type) && v !== null && typeof v !== 'string' ? JSON.stringify(v) : v);
     named.push(`${k} => $${params.length}::${type}`);
   }
   const { rows } = await c.query(`select * from public.${fn}(${named.join(', ')})`, params);
