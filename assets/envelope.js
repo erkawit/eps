@@ -6,6 +6,7 @@
 //  bold, wrap and show/hide. Users may also add their own text items.
 //  Old block layouts (v1: sender / postage / recipient) are migrated.
 // =====================================================================
+import { code128Svg } from './barcode.js';
 
 export const ENVELOPES = {
   white: { key: 'white', label: 'ซองขาว', size: '4.25" × 9.25"', w: 234.95, h: 107.95 },
@@ -27,6 +28,7 @@ export const ITEM_DEFS = [
   { key: 'to_address', label: 'ที่อยู่ผู้รับ', group: 'ผู้รับ', kind: 'text' },
   { key: 'to_area', label: 'อำเภอ จังหวัด (ผู้รับ)', group: 'ผู้รับ', kind: 'text' },
   { key: 'postcode', label: 'รหัสไปรษณีย์ผู้รับ', group: 'ผู้รับ', kind: 'postcode' },
+  { key: 'barcode', label: 'บาร์โค้ดรหัสผู้รับ (CUS...)', group: 'ผู้รับ', kind: 'barcode' },
 ];
 export const itemDef = (key) => ITEM_DEFS.find((d) => d.key === key) || { key, label: 'ข้อความเพิ่มเติม', group: 'ข้อความเพิ่มเติม', kind: 'custom' };
 
@@ -94,9 +96,16 @@ function itemsFromBlocks(type, orientation, p, s = {}) {
   rput('to_address', rs);
   rput('to_area', rs);
   it.postcode = { show: true, x: p.recipient.x, y: r05(y + 1), size: rs, bold: true, boxes: true };
+  it.barcode = barcodeBelow(type, it.postcode);
   // optional extras (hidden until the user turns them on)
   it.subject = { show: false, x: p.sender.x, y: r05(h - (type === 'brown' ? 22 : 14)), w: r05(w * 0.45), size: type === 'brown' ? 16 : 14, bold: false, wrap: false };
   return it;
+}
+
+/** Default barcode item, placed just under the recipient postcode. */
+function barcodeBelow(type, pc) {
+  const brown = type === 'brown';
+  return { show: true, x: pc.x, y: r05(pc.y + lh(pc.size || 19.5) + (pc.boxes === false ? 1 : 3)), w: brown ? 46 : 40, h: brown ? 9 : 7.5, size: brown ? 11 : 9.5, text: true };
 }
 
 /** Factory default layout (v2) for an envelope type / orientation. */
@@ -121,6 +130,8 @@ export function resolveLayout(type, s = {}, saved = null) {
   if (saved.version === 2 && saved.items) {
     const items = {};
     for (const d of ITEM_DEFS) items[d.key] = { ...base.items[d.key], ...(saved.items[d.key] || {}) };
+    // layouts saved before the barcode existed: put it under the user's own postcode position
+    if (!saved.items.barcode) items.barcode = barcodeBelow(type, items.postcode);
     for (const [k, v] of Object.entries(saved.items)) if (k.startsWith('custom_')) items[k] = { ...v };
     return { version: 2, orientation, offset: { ...base.offset, ...(saved.offset || {}) }, items };
   }
@@ -168,6 +179,11 @@ function itemContent(key, it, letter, s, editor) {
     case 'postcode':
       if (!pc) return '';
       return it.boxes === false ? esc(pc) : `<span class="env-pc">${pc.split('').map((c) => `<span>${esc(c)}</span>`).join('')}</span>`;
+    case 'barcode': {
+      const code = String(letter.recipient_code || '').trim();
+      if (!code) return editor ? `<span class="env-ph" style="width:${it.w}mm;height:${it.h}mm">บาร์โค้ด CUS</span>` : '';
+      return `${code128Svg(code, { w: it.w || 40, h: it.h || 7.5 })}${it.text !== false ? `<span class="env-bc-text" style="font-size:${it.size || 9.5}pt">${esc(code)}</span>` : ''}`;
+    }
     default: return key.startsWith('custom_') ? nl2br(it.text || '') : '';
   }
 }
@@ -199,7 +215,7 @@ export function renderEnvelope(letter, s = {}, type = 'white', layout = null, op
     const kind = itemDef(key).kind;
     const fit = (kind === 'text' || kind === 'custom') && !it.wrap;
     const style = [`left:${it.x}mm`, `top:${it.y}mm`, it.w && kind !== 'postcode' && kind !== 'image' && kind !== 'stamp' ? `width:${it.w}mm` : '',
-      it.size ? `font-size:${it.size}pt` : '', `font-weight:${it.bold ? 700 : 400}`].filter(Boolean).join(';');
+      it.size && kind !== 'barcode' ? `font-size:${it.size}pt` : '', `font-weight:${it.bold ? 700 : 400}`].filter(Boolean).join(';');
     return `<div class="env-item env-i-${kind}${fit ? ' fit' : ''}" data-block="${key}" data-size="${it.size || ''}" style="${style}">${content}</div>`;
   }).join('');
   return `
@@ -233,6 +249,7 @@ export const SAMPLE_LETTER = {
   recipient_amphur: 'เมือง',
   recipient_province: 'อุดรธานี',
   recipient_postcode: '41000',
+  recipient_code: 'CUS69003729',
   subject: 'ส่งหมายเรียกพยาน',
   urgency: 'ด่วนที่สุด',
 };

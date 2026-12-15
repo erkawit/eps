@@ -32,6 +32,9 @@ CREATE TABLE IF NOT EXISTS settings (
   recipient_prefix  VARCHAR(50)  DEFAULT 'เรียน',
   permit_no         VARCHAR(50)  NULL,
   permit_year       VARCHAR(50)  NULL,
+  dispatch_to       VARCHAR(255) DEFAULT 'หัวหน้าที่ทำการไปรษณีย์อุดรธานี',
+  dispatch_org      VARCHAR(255) NULL,
+  dispatch_post     VARCHAR(255) DEFAULT 'ปท.อุดรธานี 41000',
   updated_at        DATETIME(3)  DEFAULT CURRENT_TIMESTAMP(3)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -103,6 +106,7 @@ CREATE TABLE IF NOT EXISTS letters (
   recipient_amphur   VARCHAR(255),
   recipient_province VARCHAR(255),
   recipient_postcode VARCHAR(10),
+  recipient_code     VARCHAR(50),
   subject            VARCHAR(1000),
   urgency            VARCHAR(20) NOT NULL DEFAULT 'ปกติ',
   envelope           VARCHAR(10) NOT NULL DEFAULT 'white',
@@ -268,6 +272,78 @@ CREATE TABLE IF NOT EXISTS cheque_print_logs (
   printed_by_name VARCHAR(255),
   KEY cheque_print_logs_at_idx (printed_at),
   CONSTRAINT cheque_print_logs_cheque_fk FOREIGN KEY (cheque_id) REFERENCES cheques(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ---------- ลายเซ็นอิเล็กทรอนิกส์ของผู้ใช้ (ผู้ใช้แนบเอง ใช้แสดงในรายงานต่าง ๆ) ----------
+CREATE TABLE IF NOT EXISTS user_signatures (
+  id         BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  user_id    CHAR(36) NOT NULL,
+  image      MEDIUMTEXT,
+  sign_name  VARCHAR(255),
+  position   VARCHAR(255),
+  updated_at DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  UNIQUE KEY user_signatures_user_uq (user_id),
+  CONSTRAINT user_signatures_user_fk FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ---------- ใบฝากส่งสิ่งของทางไปรษณีย์ (ลงทะเบียน / EMS) ----------
+CREATE TABLE IF NOT EXISTS dispatches (
+  id                BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  status            VARCHAR(20) NOT NULL DEFAULT 'draft',
+  dispatch_date     DATE NOT NULL,
+  round_no          INT NULL,
+  item_count        INT NOT NULL DEFAULT 0,
+  registered_count  INT NOT NULL DEFAULT 0,
+  ems_count         INT NOT NULL DEFAULT 0,
+  signer_id         CHAR(36) NULL,
+  signer_name       VARCHAR(255),
+  signer_position   VARCHAR(255),
+  note              VARCHAR(1000),
+  edit_count        INT NOT NULL DEFAULT 0,
+  cancel_reason     VARCHAR(1000),
+  created_by        CHAR(36) NULL,
+  created_by_name   VARCHAR(255),
+  created_at        DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  confirmed_at      DATETIME(3) NULL,
+  confirmed_by_name VARCHAR(255),
+  updated_at        DATETIME(3) NULL,
+  updated_by_name   VARCHAR(255),
+  KEY dispatches_date_idx (dispatch_date),
+  KEY dispatches_status_idx (status, created_by)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS dispatch_items (
+  id              BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  dispatch_id     BIGINT NOT NULL,
+  seq             INT NOT NULL,
+  customer_id     BIGINT NULL,
+  customer_code   VARCHAR(50),
+  recipient_name  VARCHAR(500) NOT NULL,
+  postcode        VARCHAR(10),
+  service         VARCHAR(20) NOT NULL,
+  tracking_no     VARCHAR(20) NOT NULL,
+  sender_refs     VARCHAR(1000),
+  scanned_by_name VARCHAR(255),
+  created_at      DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  KEY dispatch_items_seq_idx (dispatch_id, seq),
+  KEY dispatch_items_track_idx (tracking_no),
+  CONSTRAINT dispatch_items_dispatch_fk FOREIGN KEY (dispatch_id) REFERENCES dispatches(id) ON DELETE CASCADE,
+  CONSTRAINT dispatch_items_customer_fk FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ประวัติการยืนยัน / แก้ไข / ยกเลิกใบฝากส่ง (ข้อมูลก่อนและหลังแก้ไข + เหตุผล)
+CREATE TABLE IF NOT EXISTS dispatch_logs (
+  id              BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  dispatch_id     BIGINT NOT NULL,
+  action          VARCHAR(20) NOT NULL,
+  reason          VARCHAR(1000),
+  before_data     LONGTEXT,
+  after_data      LONGTEXT,
+  changed_by      CHAR(36) NULL,
+  changed_by_name VARCHAR(255),
+  created_at      DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  KEY dispatch_logs_dispatch_idx (dispatch_id, created_at),
+  CONSTRAINT dispatch_logs_dispatch_fk FOREIGN KEY (dispatch_id) REFERENCES dispatches(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ---------- ค่าเริ่มต้นที่ระบบต้องมี ----------

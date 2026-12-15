@@ -4,6 +4,7 @@
 // =====================================================================
 import { api, IS_NEON, makeBackend } from './backend.js';
 import { CHEQUE, CHQ_ITEMS, chqItemDef, bahtText, money, renderCheque, resolveChequeLayout, defaultChequeLayout, chequePreset, CHEQUE_PRESETS, BANK_BG, chequePage, chequePageCss, SAMPLE_CHEQUE, CHQ_FONTS, chqFont, CHQ_SOURCES, chqSource, chqItemLabel, splitDateItem, FIELD_TYPES } from './cheque.js';
+import { normalizeScan, TRACK_RE, s10CheckOk } from './barcode.js';
 import { ENVELOPES, ITEM_DEFS, itemDef, esc, renderEnvelope, fitEnvelopeText, pageCss, envSize, areaLine, SAMPLE_LETTER, resolveLayout, defaultLayout, permitText, postageText } from './envelope.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -78,6 +79,8 @@ const ICONS = {
   books: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5v15zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
   users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
   master: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>',
+  scan: '<path d="M3 7V4a1 1 0 0 1 1-1h3M17 3h3a1 1 0 0 1 1 1v3M21 17v3a1 1 0 0 1-1 1h-3M7 21H4a1 1 0 0 1-1-1v-3"/><path d="M7 8v8M10 8v8M13 8v8M17 8v8"/>',
+  history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
 };
 const icon = (k) => `<svg class="ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[k] || ''}</svg>`;
@@ -89,6 +92,8 @@ const ROUTES = {
   // ---- ระบบพิมพ์ซอง ----
   issue: { sys: 'envelope', group: 'staff', title: 'ออกเลขหนังสือ', render: viewIssue },
   register: { sys: 'envelope', group: 'staff', title: 'ทะเบียนหนังสือส่ง / พิมพ์ซอง', nav: 'ทะเบียน / พิมพ์ซอง', render: viewRegister },
+  dispatch: { sys: 'envelope', group: 'staff', title: 'ยิงบาร์โค้ด / จัดทำใบฝากส่งไปรษณีย์', nav: 'ยิงบาร์โค้ดฝากส่ง', icon: 'scan', render: viewDispatch },
+  'dispatch-history': { sys: 'envelope', group: 'staff', title: 'ประวัติใบฝากส่งไปรษณีย์', nav: 'ประวัติใบฝากส่ง', icon: 'history', render: viewDispatchHistory },
   recipients: { sys: 'envelope', group: 'staff', title: 'ผู้รับ / หน่วยงาน', render: viewRecipients },
   reports: { sys: 'envelope', group: 'staff', title: 'รายงานการพิมพ์ซอง', render: viewReports },
   layout: { sys: 'envelope', group: 'staff', title: 'ตั้งค่าตำแหน่งบนซอง', render: viewLayout },
@@ -449,6 +454,7 @@ document.addEventListener('click', async (e) => {
   } else if (!e.target.closest('.user-drop')) closeUserMenu();
   if (e.target.closest('#brand-home')) { e.preventDefault(); location.hash = SYSTEMS[S.system].home(); }
   if (e.target.closest('[data-action="change-password"]')) { closeUserMenu(); changeMyPassword(); }
+  if (e.target.closest('[data-action="my-signature"]')) { closeUserMenu(); editMySignature(); }
   if (e.target.closest('[data-action="switch-system"]')) { closeUserMenu(); switchSystem(); }
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeUserMenu(); });
@@ -1229,7 +1235,7 @@ async function viewUsers() {
   const mailCell = (u) => `<button class="btn btn-sm" data-pass="${u.id}">🔑 ตั้งรหัสผ่านใหม่</button>`;
   $('#topbar-right').innerHTML = '<button class="btn btn-primary" id="u-add">+ เพิ่มผู้ใช้งาน</button>';
   view().innerHTML = `<div class="card"><div class="table-wrap"><table>
-    <thead><tr><th>ชื่อ</th><th>อีเมล</th><th>รหัสผ่าน</th><th>บทบาท</th><th>สิทธิ์ใช้งานระบบ</th><th>สถานะ</th><th>เข้าใช้ล่าสุด</th></tr></thead>
+    <thead><tr><th>ชื่อ</th><th>อีเมล</th><th>รหัสผ่าน</th><th>บทบาท</th><th>สิทธิ์ใช้งานระบบ</th><th>สถานะ</th><th>เข้าใช้ล่าสุด</th><th></th></tr></thead>
     <tbody>${users.map((u) => { const me = u.id === S.profile.id; const a = authMap.get(u.id); return `<tr data-id="${u.id}">
       <td><b>${esc(u.full_name || '')}</b>${me ? ' <span class="muted">(คุณ)</span>' : ''}</td><td>${esc(u.email || '')}</td>
       <td style="white-space:nowrap">${mailCell(u)}</td>
@@ -1238,8 +1244,9 @@ async function viewUsers() {
         <label style="display:flex;gap:6px;align-items:center;color:var(--text);margin:0"><input type="checkbox" data-f="perm_envelope" ${u.perm_envelope !== false ? 'checked' : ''}> ✉️ ระบบพิมพ์ซอง</label>
         <label style="display:flex;gap:6px;align-items:center;color:var(--text);margin:0"><input type="checkbox" data-f="perm_cheque" ${u.perm_cheque ? 'checked' : ''}> 🧾 ระบบพิมพ์เช็ค</label>`}</td>
       <td><label style="display:flex;gap:6px;align-items:center;color:var(--text)"><input type="checkbox" data-f="active" ${u.active ? 'checked' : ''} ${me ? 'disabled' : ''}> ${u.active ? 'ใช้งานได้' : '<span class="badge b-issued">รออนุมัติ / ปิด</span>'}</label></td>
-      <td style="white-space:nowrap">${a?.last_sign_in_at ? `${fmtDate(a.last_sign_in_at)} ${fmtTime(a.last_sign_in_at)}` : '<span class="muted">ยังไม่เคย</span>'}</td></tr>`; }).join('')}</tbody></table></div>
-    <p class="muted" style="font-size:14px;margin-bottom:0">ผู้ดูแลระบบใช้ได้ทั้ง 2 ระบบเสมอ · ผู้ใช้ที่ได้สิทธิ์ทั้ง 2 ระบบ จะเห็นหน้าต่างเลือกระบบหลังเข้าสู่ระบบ · อนุมัติแล้วเข้าสู่ระบบได้ทันที · ผู้ใช้ลืมรหัสผ่าน: กด 🔑 ตั้งรหัสผ่านใหม่ · ปิดใช้งาน = ติ๊ก "ใช้งานได้" ออก</p></div>`;
+      <td style="white-space:nowrap">${a?.last_sign_in_at ? `${fmtDate(a.last_sign_in_at)} ${fmtTime(a.last_sign_in_at)}` : '<span class="muted">ยังไม่เคย</span>'}</td>
+      <td>${me ? '' : `<button class="btn btn-sm btn-danger" data-del-user="${u.id}" title="ลบผู้ใช้งานนี้">🗑 ลบ</button>`}</td></tr>`; }).join('')}</tbody></table></div>
+    <p class="muted" style="font-size:14px;margin-bottom:0">ผู้ดูแลระบบใช้ได้ทั้ง 2 ระบบเสมอ · ผู้ใช้ที่ได้สิทธิ์ทั้ง 2 ระบบ จะเห็นหน้าต่างเลือกระบบหลังเข้าสู่ระบบ · อนุมัติแล้วเข้าสู่ระบบได้ทันที · ผู้ใช้ลืมรหัสผ่าน: กด 🔑 ตั้งรหัสผ่านใหม่ · ปิดใช้งาน = ติ๊ก "ใช้งานได้" ออก (เก็บบัญชีไว้) · 🗑 ลบ = ลบบัญชีถาวร (ข้อมูลที่ผู้ใช้เคยบันทึก เช่น เลขหนังสือ เช็ค ใบฝากส่ง ยังอยู่ครบ)</p></div>`;
   view().addEventListener('change', async (e) => {
     const f = e.target.dataset.f; if (!f) return;
     const id = e.target.closest('tr').dataset.id;
@@ -1250,6 +1257,22 @@ async function viewUsers() {
     } catch (er) { fail(er); }
   });
   view().addEventListener('click', async (e) => {
+    const del = e.target.closest('[data-del-user]');
+    if (del) {
+      const u = users.find((x) => x.id === del.dataset.delUser);
+      if (u.role === 'admin' && u.active && users.filter((x) => x.role === 'admin' && x.active).length < 2) return warn('ต้องมีผู้ดูแลระบบอย่างน้อย 1 คน');
+      const r = await Swal.fire({
+        icon: 'warning', title: 'ลบผู้ใช้งานถาวร?',
+        html: `<b>${esc(u.full_name || '')}</b><br><span class="muted">${esc(u.email || '')}</span><br><br>
+          <div style="text-align:left;font-size:14px">• ผู้ใช้นี้จะเข้าสู่ระบบไม่ได้อีก และอีเมลนี้สมัครใหม่ได้<br>• การตั้งค่าซอง แบบฟอร์มเช็ค และลายเซ็นอิเล็กทรอนิกส์ของผู้ใช้นี้จะถูกลบด้วย<br>• เลขหนังสือ เช็ค และใบฝากส่งที่ผู้ใช้นี้เคยบันทึก <b>ยังอยู่ครบ</b><br>• ถ้าต้องการพักการใช้งานชั่วคราว ให้ติ๊ก "ใช้งานได้" ออกแทน</div>`,
+        input: 'text', inputLabel: `พิมพ์อีเมล "${u.email}" เพื่อยืนยัน`, inputPlaceholder: u.email,
+        showCancelButton: true, confirmButtonText: '🗑 ลบผู้ใช้งาน', cancelButtonText: 'ยกเลิก', reverseButtons: true, confirmButtonColor: '#c62828',
+        inputValidator: (v) => (v.trim().toLowerCase() !== String(u.email || '').toLowerCase() ? 'อีเมลไม่ตรงกัน' : undefined),
+      });
+      if (!r.isConfirmed) return;
+      try { loading('กำลังลบผู้ใช้งาน...'); await must(S.sb.from('profiles').delete().eq('id', u.id)); } catch (er) { return fail(er); }
+      ok(`ลบผู้ใช้ ${u.full_name || u.email} แล้ว`); return route();
+    }
     const b = e.target.closest('[data-pass]'); if (!b) return;
     const u = users.find((x) => x.id === b.dataset.pass);
     const r = await Swal.fire({ title: 'ตั้งรหัสผ่านใหม่', html: `ผู้ใช้ <b>${esc(u.full_name || u.email)}</b><br><span class="muted">${esc(u.email || '')}</span>`, input: 'text', inputValue: Math.random().toString(36).slice(2, 10),
@@ -1626,7 +1649,7 @@ async function viewReports() {
     const [a, b] = rangeCE();
     saveBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `รายการซองที่พิมพ์_${a}_${b}.csv`);
   });
-  $('#rp-print').addEventListener('click', () => {
+  $('#rp-print').addEventListener('click', async () => {
     const items = shownItems();
     if (!items.length) return warn('ไม่มีรายการในช่วงเวลานี้');
     const W = items.reduce((t, i) => t + i.white, 0), B = items.reduce((t, i) => t + i.brown, 0);
@@ -1636,7 +1659,7 @@ async function viewReports() {
       <div class="rp-meta"><span><b>ช่วงเวลา:</b> ${esc(rangeText())}</span><span><b>ประเภทซอง:</b> ${ENV_FILTER[R.env]}</span></div>
       <div class="rp-sum">${box('จำนวนหนังสือ', items.length, 'ฉบับ')}${R.env !== 'brown' ? box('ซองขาว', W, 'ซอง') : ''}${R.env !== 'white' ? box('ซองน้ำตาล', B, 'ซอง') : ''}${R.env === 'all' ? box('รวม', W + B, 'ซอง') : ''}</div>
       ${itemsTable(items, R.env, true)}
-      <div class="rp-sign"><div>ลงชื่อ ..................................................... ผู้รายงาน<br>(${esc(S.profile.full_name || S.profile.email)})</div>
+      <div class="rp-sign">${reportSigner(await mySignature().catch(() => null))}
       <div>พิมพ์เมื่อ ${thDate(bkkDate(), false)} เวลา ${fmtTime(new Date())} น.</div></div>`);
   });
 
@@ -1727,7 +1750,7 @@ function saveBlob(blob, name) {
 // =====================================================================
 //  ADMIN — สำรองข้อมูล (ไฟล์ที่เซิร์ฟเวอร์ private/backups: ปี พ.ศ. / เดือน / วันที่)
 // =====================================================================
-const BACKUP_TABLES = ['settings', 'titles', 'provinces', 'postcodes', 'customers', 'books', 'letters', 'print_logs', 'profiles', 'envelope_layouts', 'cheque_banks', 'cheque_accounts', 'cheques', 'cheque_forms', 'cheque_print_logs', 'backup_logs'];
+const BACKUP_TABLES = ['settings', 'titles', 'provinces', 'postcodes', 'customers', 'books', 'letters', 'print_logs', 'profiles', 'envelope_layouts', 'cheque_banks', 'cheque_accounts', 'cheques', 'cheque_forms', 'cheque_print_logs', 'backup_logs', 'user_signatures', 'dispatches', 'dispatch_items', 'dispatch_logs'];
 
 function bkkParts(d = new Date()) {
   const t = new Date(d.getTime() + 7 * 3600e3);
@@ -2110,16 +2133,17 @@ async function viewLayout() {
       const grp = d.group !== lastGroup ? `<tr class="grp"><td colspan="8">${esc(d.group)}</td></tr>` : '';
       lastGroup = d.group;
       const isCustom = key.startsWith('custom_');
-      const hasW = ['text', 'box', 'custom'].includes(d.kind);
-      const opt2 = d.kind === 'postcode' ? `<label title="แสดงเป็นช่องสี่เหลี่ยม" style="display:flex;flex-direction:column;align-items:center;margin:0;color:var(--text);font-size:12px;line-height:1"><input type="checkbox" data-p="boxes" ${it.boxes !== false ? 'checked' : ''}>กล่อง</label>`
+      const hasW = ['text', 'box', 'custom', 'barcode'].includes(d.kind);
+      const opt2 = d.kind === 'barcode' ? `<label title="แสดงตัวเลขรหัสใต้บาร์โค้ด" style="display:flex;flex-direction:column;align-items:center;margin:0;color:var(--text);font-size:12px;line-height:1"><input type="checkbox" data-p="text" ${it.text !== false ? 'checked' : ''}>ตัวเลข</label>`
+        : d.kind === 'postcode' ? `<label title="แสดงเป็นช่องสี่เหลี่ยม" style="display:flex;flex-direction:column;align-items:center;margin:0;color:var(--text);font-size:12px;line-height:1"><input type="checkbox" data-p="boxes" ${it.boxes !== false ? 'checked' : ''}>กล่อง</label>`
         : (d.kind === 'text' || isCustom) ? `<input type="checkbox" data-p="wrap" title="ข้อความยาวให้ขึ้นบรรทัดใหม่ (ไม่ย่อขนาด)" ${it.wrap ? 'checked' : ''}>` : '';
       return `${grp}<tr data-key="${key}" class="${it.show === false ? 'off' : ''}${Y.sel === key ? ' sel' : ''}">
         <td><input type="checkbox" data-p="show" title="แสดง / ซ่อน" ${it.show !== false ? 'checked' : ''}></td>
         <td class="nm">${isCustom ? `<div style="display:flex;gap:3px;align-items:center"><input type="text" data-p="text" value="${esc(it.text || '')}" placeholder="พิมพ์ข้อความ" style="width:100%;min-width:80px"><button class="btn btn-sm btn-icon btn-danger" data-del title="ลบรายการนี้">🗑</button></div>` : esc(d.label)}</td>
         <td>${num_(key, 'x', it.x)}</td><td>${num_(key, 'y', it.y)}</td>
         <td>${hasW ? num_(key, 'w', it.w) : ''}</td>
-        <td>${d.kind === 'image' ? num_(key, 'h', it.h, 'title="ความสูง มม."') : num_(key, 'size', it.size, 'title="ขนาดอักษร pt"')}</td>
-        <td style="text-align:center">${d.kind === 'image' ? '' : `<input type="checkbox" data-p="bold" title="ตัวหนา" ${it.bold ? 'checked' : ''}>`}</td>
+        <td>${d.kind === 'image' || d.kind === 'barcode' ? num_(key, 'h', it.h, `title="ความสูง${d.kind === 'barcode' ? 'แท่งบาร์โค้ด' : ''} มม."`) : num_(key, 'size', it.size, 'title="ขนาดอักษร pt"')}</td>
+        <td style="text-align:center">${d.kind === 'image' || d.kind === 'barcode' ? '' : `<input type="checkbox" data-p="bold" title="ตัวหนา" ${it.bold ? 'checked' : ''}>`}</td>
         <td style="text-align:center">${opt2}</td></tr>`;
     }).join('');
     $('#ly-items').innerHTML = `<table class="lay-items"><thead><tr><th title="แสดง">แสดง</th><th>รายการ</th><th>X มม.</th><th>Y มม.</th><th>กว้าง</th><th>ขนาด</th><th>หนา</th><th title="ข้อความยาวให้ขึ้นบรรทัดใหม่ / รหัสไปรษณีย์แบบกล่อง">ตัด<br>บรรทัด</th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -3261,7 +3285,7 @@ async function viewChequeReport() {
     const csv = '﻿' + lines.map((l) => l.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
     saveBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `รายงานเช็ค_${R.from || 'ทั้งหมด'}_${R.to || ''}.csv`);
   });
-  $('#cr-print').addEventListener('click', () => {
+  $('#cr-print').addEventListener('click', async () => {
     if (!R.rows?.length) return warn('ไม่มีรายการ');
     const normal = R.rows.filter((c) => c.status === 'normal');
     const filters = [R.account ? accName(Number(R.account)) : 'ทุกบัญชี', R.bank ? bankName(Number(R.bank)) : 'ทุกธนาคาร', { normal: 'สถานะปกติ', cancelled: 'สถานะยกเลิก', '': 'ทุกสถานะ' }[R.status]].join(' · ');
@@ -3270,7 +3294,7 @@ async function viewChequeReport() {
       <div class="rp-meta"><span><b>ช่วงเวลา:</b> ${esc(rangeText())}</span><span>${esc(filters)}</span></div>
       <div class="rp-sum"><div>จำนวน<b>${num(normal.length)}</b>ฉบับ</div><div>ยอดเงินรวม<b>${money(sumOf(normal))}</b>บาท</div><div>ยกเลิก<b>${num(R.rows.length - normal.length)}</b>ฉบับ</div></div>
       ${listTable(R.rows, true)}
-      <div class="rp-sign"><div>ลงชื่อ ..................................................... ผู้รายงาน<br>(${esc(S.profile.full_name || S.profile.email)})</div>
+      <div class="rp-sign">${reportSigner(await mySignature().catch(() => null))}
       <div>พิมพ์เมื่อ ${thDate(bkkDate(), false)} เวลา ${fmtTime(new Date())} น.</div></div>`);
   });
   load();
@@ -3344,6 +3368,717 @@ async function viewChequeAdmin() {
     if (a === 'acc') accForm(S.chq.accounts.find((x) => x.id === id));
     if (a === 'bank') bankForm(S.chq.banks.find((x) => x.id === id));
   });
+}
+
+// =====================================================================
+//  ลายเซ็นอิเล็กทรอนิกส์ของผู้ใช้ (ผู้ใช้แนบเอง) — ใช้ในใบฝากส่งและรายงานต่าง ๆ
+// =====================================================================
+async function mySignature(force = false) {
+  if (!force && S.mySig !== undefined) return S.mySig;
+  const { data, error } = await S.sb.from('user_signatures').select('*').eq('user_id', S.profile.id).maybeSingle();
+  S.mySig = error ? null : data;
+  return S.mySig;
+}
+/** user_id → signature row (only users who attached one). */
+async function signaturesOf(ids) {
+  const list = [...new Set((ids || []).filter(Boolean))];
+  if (!list.length) return new Map();
+  const { data, error } = await S.sb.from('user_signatures').select('*').in('user_id', list);
+  return new Map((error ? [] : data).map((r) => [r.user_id, r]));
+}
+/** "ลงชื่อ [ลายเซ็น] ผู้รายงาน / (ชื่อ) / ตำแหน่ง" for printed reports. */
+function reportSigner(sig, label = 'ผู้รายงาน') {
+  const name = sig?.sign_name || S.profile.full_name || S.profile.email;
+  const img = sig?.image ? `<img class="rp-sig-img" src="${esc(sig.image)}" alt="">` : '.....................................................';
+  return `<div class="rp-signer"><div>ลงชื่อ <span class="rp-sig-slot">${img}</span> ${esc(label)}</div><div>(${esc(name)})</div>${sig?.position ? `<div>${esc(sig.position)}</div>` : ''}</div>`;
+}
+
+/** Signature image → trimmed PNG with a transparent background (white paper removed). */
+function signatureFromCanvas(src, { removeWhite = false, ink = null } = {}) {
+  const w = src.width, h = src.height;
+  const ctx = src.getContext('2d');
+  const im = ctx.getImageData(0, 0, w, h); const d = im.data;
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4;
+    if (removeWhite) {
+      const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      // light paper → transparent, darker ink keeps its colour (soft edge between 150 and 215)
+      const a = lum >= 215 ? 0 : lum <= 150 ? 255 : Math.round(((215 - lum) / 65) * 255);
+      d[i + 3] = Math.min(d[i + 3], a);
+      if (ink && a) { d[i] = ink[0]; d[i + 1] = ink[1]; d[i + 2] = ink[2]; }
+    }
+    if (d[i + 3] > 24) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  }
+  if (x1 < 0) return null;
+  ctx.putImageData(im, 0, 0);
+  const pad = 6; x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(w - 1, x1 + pad); y1 = Math.min(h - 1, y1 + pad);
+  const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+  const k = Math.min(1, 220 / ch, 700 / cw);
+  const out = document.createElement('canvas');
+  out.width = Math.max(1, Math.round(cw * k)); out.height = Math.max(1, Math.round(ch * k));
+  const o = out.getContext('2d'); o.imageSmoothingQuality = 'high';
+  o.drawImage(src, x0, y0, cw, ch, 0, 0, out.width, out.height);
+  return out.toDataURL('image/png');
+}
+
+async function editMySignature() {
+  let cur;
+  try { cur = await mySignature(true); } catch (e) { return fail(e); }
+  let image = cur?.image || null;
+  const r = await Swal.fire({
+    title: 'ลายเซ็นอิเล็กทรอนิกส์ของฉัน', width: 'min(760px, 96vw)', focusConfirm: false,
+    html: `<div class="sig-edit">
+      <p class="muted" style="margin:0 0 8px;font-size:14px">ลายเซ็นนี้จะแสดงในใบฝากส่งไปรษณีย์ (เมื่อคุณเป็นผู้รับผิดชอบการฝากส่ง) และในรายงานที่คุณพิมพ์ · มีเฉพาะคุณที่เปลี่ยนหรือลบได้</p>
+      <div class="tabs" id="sg-tabs"><button type="button" data-t="draw" class="active">✍️ เซ็นบนจอ</button><button type="button" data-t="upload">📷 อัปโหลดรูปลายเซ็น</button></div>
+      <div id="sg-draw"><canvas id="sg-pad" width="700" height="220" class="sig-pad"></canvas>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:6px"><span class="muted" style="font-size:13px">ใช้เมาส์ ปากกา หรือนิ้วเซ็นในกรอบ</span><span class="spacer" style="flex:1"></span>
+          <label style="display:flex;gap:6px;align-items:center;margin:0">สีหมึก <select id="sg-ink" style="width:auto"><option value="#0d2a7a">น้ำเงิน</option><option value="#111111">ดำ</option></select></label>
+          <button type="button" class="btn btn-sm" id="sg-clear">ล้าง</button><button type="button" class="btn btn-sm btn-primary" id="sg-use">ใช้ลายเซ็นนี้</button></div></div>
+      <div id="sg-upload" class="hidden"><input type="file" id="sg-file" accept="image/*">
+        <p class="muted" style="font-size:13px;margin:6px 0 0">เซ็นบนกระดาษขาวด้วยปากกาสีเข้ม ถ่ายรูปหรือสแกนให้ชัด ระบบตัดพื้นขาวออกและครอปให้อัตโนมัติ</p>
+        <label style="display:flex;gap:6px;align-items:center;margin:6px 0 0;color:var(--text)"><input type="checkbox" id="sg-recolor" checked> ปรับหมึกเป็นสีน้ำเงินเข้ม</label></div>
+      <div class="sig-preview-wrap"><div class="muted" style="font-size:13px">ลายเซ็นที่จะบันทึก</div><div class="sig-preview" id="sg-prev"></div></div>
+      <div class="swal-form" style="margin-top:8px">
+        <label>ชื่อที่แสดงใต้ลายเซ็น<input id="sg-name" value="${esc(cur?.sign_name || S.profile.full_name || '')}" placeholder="เช่น นายอิศรา ฟองกระสา"></label>
+        <label>ตำแหน่ง (ไม่บังคับ)<input id="sg-pos" value="${esc(cur?.position || '')}" placeholder="เช่น เจ้าพนักงานศาลยุติธรรมชำนาญการ"></label>
+      </div></div>`,
+    showCancelButton: true, showDenyButton: !!cur, confirmButtonText: '💾 บันทึก', denyButtonText: '🗑 ลบลายเซ็น', cancelButtonText: 'ปิด', reverseButtons: true,
+    didOpen: (p) => {
+      const pad = $('#sg-pad', p); const ctx = pad.getContext('2d');
+      const paintPrev = () => { $('#sg-prev', p).innerHTML = image ? `<img src="${image}" alt="ลายเซ็น">` : '<span class="muted">ยังไม่มีลายเซ็น</span>'; };
+      paintPrev();
+      let drawing = false, last = null, drawn = false;
+      const pos = (e) => { const b = pad.getBoundingClientRect(); return { x: (e.clientX - b.left) * (pad.width / b.width), y: (e.clientY - b.top) * (pad.height / b.height) }; };
+      pad.addEventListener('pointerdown', (e) => { drawing = true; last = pos(e); pad.setPointerCapture(e.pointerId); e.preventDefault(); });
+      pad.addEventListener('pointermove', (e) => {
+        if (!drawing) return;
+        const pt = pos(e);
+        ctx.strokeStyle = $('#sg-ink', p).value; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        ctx.lineWidth = 2.2 + Math.min(1.6, (e.pressure || 0.5) * 2);
+        ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(pt.x, pt.y); ctx.stroke();
+        last = pt; drawn = true;
+      });
+      const end = () => { drawing = false; };
+      pad.addEventListener('pointerup', end); pad.addEventListener('pointercancel', end);
+      $('#sg-clear', p).addEventListener('click', () => { ctx.clearRect(0, 0, pad.width, pad.height); drawn = false; });
+      $('#sg-use', p).addEventListener('click', () => {
+        if (!drawn) return Swal.showValidationMessage('กรุณาเซ็นในกรอบก่อน');
+        const copy = document.createElement('canvas'); copy.width = pad.width; copy.height = pad.height; copy.getContext('2d').drawImage(pad, 0, 0);
+        image = signatureFromCanvas(copy); Swal.resetValidationMessage(); paintPrev();
+      });
+      $('#sg-tabs', p).addEventListener('click', (e) => {
+        const b = e.target.closest('[data-t]'); if (!b) return;
+        $$('#sg-tabs button', p).forEach((x) => x.classList.toggle('active', x === b));
+        $('#sg-draw', p).classList.toggle('hidden', b.dataset.t !== 'draw'); $('#sg-upload', p).classList.toggle('hidden', b.dataset.t !== 'upload');
+      });
+      $('#sg-file', p).addEventListener('change', async (e) => {
+        const f = e.target.files[0]; if (!f) return;
+        try {
+          const url = URL.createObjectURL(f);
+          const img = new Image(); img.src = url; await img.decode();
+          const k = Math.min(1, 1400 / Math.max(img.naturalWidth, img.naturalHeight));
+          const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+          image = signatureFromCanvas(c, { removeWhite: true, ink: $('#sg-recolor', p).checked ? [13, 42, 122] : null });
+          if (!image) Swal.showValidationMessage('ไม่พบลายเซ็นในรูป — ลองถ่ายรูปให้ชัดขึ้นบนกระดาษขาว'); else Swal.resetValidationMessage();
+          paintPrev();
+        } catch { Swal.showValidationMessage('เปิดไฟล์รูปไม่ได้'); }
+      });
+    },
+    preConfirm: () => {
+      if (!image) return Swal.showValidationMessage('กรุณาเซ็นหรืออัปโหลดลายเซ็น แล้วกด "ใช้ลายเซ็นนี้"');
+      return { image, sign_name: val('sg-name') || null, position: val('sg-pos') || null };
+    },
+  });
+  try {
+    if (r.isDenied) {
+      if (!(await ask('ลบลายเซ็นของคุณ?', 'ใบฝากส่งและรายงานที่พิมพ์ต่อจากนี้จะไม่มีลายเซ็นของคุณ', { icon: 'warning', confirmButtonText: 'ลบ', confirmButtonColor: '#c62828' }))) return;
+      await must(S.sb.from('user_signatures').delete().eq('user_id', S.profile.id));
+      S.mySig = null; return ok('ลบลายเซ็นแล้ว');
+    }
+    if (!r.isConfirmed) return;
+    loading('กำลังบันทึก...');
+    S.mySig = cur
+      ? (await must(S.sb.from('user_signatures').update(r.value).eq('user_id', S.profile.id).select()))[0]
+      : (await must(S.sb.from('user_signatures').insert({ user_id: S.profile.id, ...r.value }).select()))[0];
+    Swal.fire({ icon: 'success', title: 'บันทึกลายเซ็นแล้ว', timer: 1600, showConfirmButton: false });
+  } catch (e) { fail(e); }
+}
+
+// =====================================================================
+//  ใบฝากส่งสิ่งของทางไปรษณีย์ — ยิงบาร์โค้ด CUS + เลขที่บริการ (ลงทะเบียน / EMS)
+// =====================================================================
+const SERVICE = { registered: { label: 'ลงทะเบียน', icon: '📮', key: '1' }, ems: { label: 'EMS', icon: '⚡', key: '2' } };
+let audioCtx = null;
+function beep(good = true) {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = good ? 'sine' : 'square'; o.frequency.value = good ? 1175 : 196; g.gain.value = good ? 0.08 : 0.06;
+    o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + (good ? 0.09 : 0.28));
+  } catch { /* no sound */ }
+}
+const thDateLong = (iso) => (iso ? thDate(String(iso).slice(0, 10), false) : '');
+const dispatchOrg = (s = S.settings) => s.dispatch_org || s.org_name || '';
+const svcLabel = (k) => SERVICE[k]?.label || k;
+
+async function loadDispatch(id) {
+  const [d, items] = await Promise.all([
+    must(S.sb.from('dispatches').select('*').eq('id', id).maybeSingle()),
+    must(S.sb.from('dispatch_items').select('*').eq('dispatch_id', id).order('seq')),
+  ]);
+  if (!d) throw new Error('ไม่พบใบฝากส่ง');
+  return { d, items };
+}
+const itemPayload = (i) => ({ customer_id: i.customer_id || null, customer_code: i.customer_code || null, recipient_name: i.recipient_name, postcode: i.postcode || null,
+  service: i.service, tracking_no: i.tracking_no, sender_refs: i.sender_refs || null, scanned_by_name: i.scanned_by_name || null });
+
+/** Next "ฝากส่งครั้งที่" for the month of `iso` (shown as a hint; the database decides). */
+async function nextRound(iso, exceptId = null) {
+  const [y, m] = iso.split('-').map(Number);
+  const end = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  let qb = S.sb.from('dispatches').select('id,round_no').eq('status', 'confirmed').gte('dispatch_date', `${iso.slice(0, 8)}01`).lte('dispatch_date', end);
+  const rows = await must(qb);
+  return rows.filter((r) => r.id !== exceptId).reduce((t, r) => Math.max(t, r.round_no || 0), 0) + 1;
+}
+
+/** Confirm / edit dialog: date, round number, responsible person (signature), note [, reason]. */
+async function dispatchHeaderForm(D, { editing = false } = {}) {
+  const today = bkkDate();
+  const date0 = D.d?.dispatch_date || today;
+  const [sigs, mine] = await Promise.all([
+    must(S.sb.from('user_signatures').select('user_id,sign_name,position,image')).catch(() => []),
+    mySignature().catch(() => null),
+  ]);
+  const people = new Map(sigs.map((s) => [s.user_id, s]));
+  if (!people.has(S.profile.id)) people.set(S.profile.id, { user_id: S.profile.id, sign_name: S.profile.full_name || S.profile.email, image: mine?.image || null });
+  const signer0 = D.d?.signer_id && people.has(D.d.signer_id) ? D.d.signer_id : S.profile.id;
+  if (D.d?.signer_id && !people.has(D.d.signer_id)) people.set(D.d.signer_id, { user_id: D.d.signer_id, sign_name: D.d.signer_name || '(ผู้ใช้เดิม)', image: null });
+  const auto = await nextRound(date0, D.d?.id).catch(() => null);
+  const r = await Swal.fire({
+    title: editing ? 'บันทึกการแก้ไขใบฝากส่ง' : 'ยืนยันจัดทำใบฝากส่ง', width: 620, focusConfirm: false,
+    html: `<div class="swal-form">
+      <p class="full" style="margin:0">${num(D.items.length)} รายการ · ลงทะเบียน ${num(D.items.filter((i) => i.service === 'registered').length)} · EMS ${num(D.items.filter((i) => i.service === 'ems').length)}</p>
+      <label>วันที่ฝากส่ง<input type="date" id="dh-date" value="${esc(date0)}"></label>
+      <label>ฝากส่งครั้งที่ ... ของเดือน<input type="number" min="1" id="dh-round" value="${D.d?.round_no ?? ''}" placeholder="${auto ? `อัตโนมัติ: ครั้งที่ ${auto}` : 'อัตโนมัติ'}"></label>
+      <label class="full">ผู้รับผิดชอบในการฝากส่ง (ลงลายเซ็น)<select id="dh-signer">${[...people.values()].map((p) => opt(p.user_id, `${p.sign_name || ''}${p.image ? '' : ' (ยังไม่มีลายเซ็นอิเล็กทรอนิกส์)'}`, signer0)).join('')}</select></label>
+      <div class="full sig-preview" id="dh-sig"></div>
+      <label class="full">หมายเหตุ (ไม่พิมพ์ในใบฝากส่ง)<input id="dh-note" value="${esc(D.d?.note || '')}"></label>
+      ${editing ? '<label class="full">เหตุผลการแก้ไข <b style="color:var(--bad)">*</b><textarea id="dh-reason" rows="2" placeholder="เช่น ยิงเลขที่บริการผิด / เพิ่มรายการตกหล่น"></textarea></label>' : ''}
+    </div>`,
+    showCancelButton: true, confirmButtonText: editing ? '💾 บันทึกการแก้ไข' : '✔ ยืนยันจัดทำใบฝากส่ง', cancelButtonText: 'ยกเลิก', reverseButtons: true,
+    didOpen: (p) => {
+      const paint = () => {
+        const s = people.get($('#dh-signer', p).value);
+        $('#dh-sig', p).innerHTML = s?.image ? `<img src="${esc(s.image)}" alt="">` : `<span class="muted">ไม่มีลายเซ็นอิเล็กทรอนิกส์ — ใบฝากส่งจะเว้นที่ให้เซ็นด้วยปากกา${s?.user_id === S.profile.id ? ' (เพิ่มลายเซ็นได้ที่เมนูชื่อผู้ใช้ → ลายเซ็นอิเล็กทรอนิกส์)' : ''}</span>`;
+      };
+      $('#dh-signer', p).addEventListener('change', paint); paint();
+      $('#dh-date', p).addEventListener('change', async (e) => {
+        const n = await nextRound(e.target.value || today, D.d?.id).catch(() => null);
+        $('#dh-round', p).placeholder = n ? `อัตโนมัติ: ครั้งที่ ${n}` : 'อัตโนมัติ';
+      });
+    },
+    preConfirm: () => {
+      const reason = editing ? $('#dh-reason').value.trim() : '';
+      if (editing && !reason) return Swal.showValidationMessage('กรุณาระบุเหตุผลการแก้ไข');
+      const round = $('#dh-round').value.trim();
+      if (round && !(Number(round) >= 1)) return Swal.showValidationMessage('ครั้งที่ต้องเป็นตัวเลขตั้งแต่ 1');
+      return { data: { dispatch_date: $('#dh-date').value || today, round_no: round ? Number(round) : null, signer_id: $('#dh-signer').value || null, note: val('dh-note') || null }, reason };
+    },
+  });
+  return r.isConfirmed ? r.value : null;
+}
+
+/** The report exactly like the paper form (A4 landscape). */
+function dispatchReportHtml(d, items, sig) {
+  const s = S.settings;
+  const permit = permitText(s) || '................';
+  const rows = items.map((i, n) => `<tr><td class="c">${n + 1}</td><td>${esc(i.recipient_name)}</td><td class="c">${esc(i.postcode || '')}</td>
+    <td class="c">${i.service === 'registered' ? esc(i.tracking_no) : ''}</td><td class="c">${i.service === 'ems' ? esc(i.tracking_no) : ''}</td><td>${esc(i.sender_refs || '')}</td></tr>`).join('');
+  const reg = items.filter((i) => i.service === 'registered').length, ems = items.length - reg;
+  const signImg = sig?.image ? `<img class="dsp-sig-img" src="${esc(sig.image)}" alt="">` : '<div class="dsp-sig-blank"></div>';
+  return `<section class="dsp-report">
+    <div class="dsp-head">
+      <div class="dsp-head-l"><div>เรียน ${esc(s.dispatch_to || 'หัวหน้าที่ทำการไปรษณีย์')}</div><div class="dsp-intro">ได้ฝากส่งสิ่งของส่งทางไปรษณีย์โดยชำระค่าบริการเป็นเงินเชื่อดังรายการต่อไปนี้</div></div>
+      <div class="dsp-head-r"><div>วันที่ ${esc(thDateLong(d.dispatch_date))}</div><div>หน่วยงาน${esc(dispatchOrg(s))}</div>
+        <div>ใบอนุญาตเลขที่ ${esc(permit)}</div><div>${esc(s.dispatch_post || '')} ฝากส่งครั้งที่ ${d.round_no ? esc(d.round_no) : '.....'} ของเดือนนี้</div></div>
+    </div>
+    <table class="dsp-table">
+      <colgroup><col style="width:5.5%"><col style="width:31%"><col style="width:9.5%"><col style="width:12.5%"><col style="width:12.5%"><col></colgroup>
+      <thead><tr><th rowspan="2">ลำดับ</th><th rowspan="2">ผู้รับ</th><th rowspan="2">ปลายทาง<br>(รหัสไปรษณีย์)</th><th colspan="2">เลขที่บริการ (13 หลัก)</th><th rowspan="2">ทะเบียนผู้ส่ง</th></tr>
+        <tr><th>ลงทะเบียน</th><th>EMS</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    <div class="dsp-total">รวม ${num(items.length)} รายการ (ลงทะเบียน ${num(reg)} · EMS ${num(ems)})</div>
+    <div class="dsp-signs">
+      <div class="dsp-sign"><div>ได้ตรวจสอบถูกต้องแล้ว</div>${signImg}<div>(${esc(d.signer_name || sig?.sign_name || '..................................................')})</div>
+        ${d.signer_position ? `<div>${esc(d.signer_position)}</div>` : ''}<div>ผู้รับผิดชอบในการฝากส่ง</div></div>
+      <div class="dsp-sign"><div>ได้ตรวจสอบและรับฝากไว้ถูกต้องแล้ว</div><div class="dsp-sig-blank"></div><div>ลงชื่อ......................................</div><div>ตราประจำวัน เจ้าหน้าที่รับฝาก</div></div>
+    </div>
+  </section>`;
+}
+
+async function printDispatch(d, items) {
+  const sig = d.signer_id ? (await signaturesOf([d.signer_id])).get(d.signer_id) : null;
+  const body = `<table class="page-wrap"><thead><tr><td><div style="height:10mm"></div></td></tr></thead>
+    <tbody><tr><td>${dispatchReportHtml(d, items, sig)}</td></tr></tbody>
+    <tfoot><tr><td><div style="height:8mm"></div></td></tr></tfoot></table>`;
+  await printDocument(body, '@page { size: A4 landscape; margin: 0; }', 'body{padding:0 12mm 0 14mm}.page-wrap{width:100%;border-collapse:collapse}.page-wrap>thead>tr>td,.page-wrap>tfoot>tr>td,.page-wrap>tbody>tr>td{padding:0;border:0}');
+}
+
+async function previewDispatch(d, items, { title = 'ตัวอย่างใบฝากส่ง', printable = true } = {}) {
+  const sig = d.signer_id ? (await signaturesOf([d.signer_id])).get(d.signer_id) : null;
+  const r = await Swal.fire({
+    title, width: 'min(1180px, 98vw)', showCancelButton: printable, confirmButtonText: printable ? '🖨️ พิมพ์ใบฝากส่ง' : 'ปิด', cancelButtonText: 'ปิด', reverseButtons: true,
+    html: `<div class="dsp-preview"><div class="dsp-paper">${dispatchReportHtml(d, items, sig)}</div></div>`,
+  });
+  if (r.isConfirmed && printable) await printDispatch(d, items);
+}
+
+// ---------------------------------------------------------------------
+//  หน้ายิงบาร์โค้ด (รายการรอยืนยัน = ร่างของผู้ใช้แต่ละคน บันทึกในฐานข้อมูลทันที)
+// ---------------------------------------------------------------------
+async function viewDispatch() {
+  const editId = S.dspEditId; S.dspEditId = null;
+  const D = { id: null, d: null, items: [], mode: 'draft', dirty: false, cust: null, service: null, refs: [] };
+  try {
+    if (editId) {
+      const x = await loadDispatch(editId);
+      if (x.d.status !== 'confirmed') throw new Error('แก้ไขได้เฉพาะใบฝากส่งที่ยืนยันแล้ว');
+      Object.assign(D, { id: x.d.id, d: x.d, items: x.items, mode: 'edit' });
+    } else {
+      const dr = await must(S.sb.from('dispatches').select('*').eq('status', 'draft').eq('created_by', S.profile.id).order('id', { ascending: false }).limit(1));
+      if (dr[0]) { D.id = dr[0].id; D.d = dr[0]; D.items = await must(S.sb.from('dispatch_items').select('*').eq('dispatch_id', D.id).order('seq')); }
+    }
+  } catch (e) {
+    if (/dispatch|ไม่พบตาราง/i.test(e.message || '')) {
+      view().innerHTML = `<div class="card empty">ยังไม่ได้สร้างตารางใบฝากส่งในฐานข้อมูล — ${IS_NEON ? 'รันไฟล์ <code>neon/01_schema.sql</code> ใหม่อีกครั้งใน Neon SQL Editor (หรือ <code>npm run db:setup</code>)' : 'เปิดหน้าเว็บใหม่อีกครั้ง ระบบจะสร้างตารางให้อัตโนมัติ'}<br><span class="muted">${esc(thaiError(e))}</span></div>`;
+      return;
+    }
+    throw e;
+  }
+  const editing = D.mode === 'edit';
+  $('#topbar-right').innerHTML = `<a class="btn" href="#dispatch-history">🗂 ประวัติใบฝากส่ง</a>`;
+  view().innerHTML = `
+  ${editing ? `<div class="dsp-banner">✏️ กำลังแก้ไขใบฝากส่งวันที่ <b>${esc(thDateLong(D.d.dispatch_date))}</b>${D.d.round_no ? ` ครั้งที่ <b>${esc(D.d.round_no)}</b>` : ''} — ยิงเพิ่ม/ลบ/แก้รายการได้ แล้วกด "บันทึกการแก้ไข" (ต้องระบุเหตุผล)</div>` : ''}
+  <div class="card dsp-scan">
+    <div class="card-head"><h3>ยิงบาร์โค้ดซองที่จะฝากส่ง</h3><span class="muted" style="font-size:13px">ใช้เครื่องยิงบาร์โค้ดหรือพิมพ์แล้วกด Enter · แป้นภาษาไทยก็อ่านได้</span></div>
+    <div class="dsp-steps">
+      <div class="dsp-step" id="st1"><div class="dsp-num">1</div><div class="dsp-body">
+        <label>รหัสผู้รับ (บาร์โค้ด CUS ใต้รหัสไปรษณีย์บนซอง)
+          <div class="dsp-inrow"><input id="d-cus" class="dsp-input" autocomplete="off" placeholder="ยิงบาร์โค้ด CUS… หรือพิมพ์ชื่อหน่วยงานเพื่อค้นหา"><button class="btn" id="d-cus-go">ค้นหา</button></div></label>
+        <div id="d-cust" class="dsp-cust empty-cust">ยังไม่ได้ยิงบาร์โค้ดผู้รับ</div></div></div>
+      <div class="dsp-step" id="st2"><div class="dsp-num">2</div><div class="dsp-body">
+        <label>ประเภทบริการ</label>
+        <div class="dsp-svc">${Object.entries(SERVICE).map(([k, v]) => `<button type="button" class="dsp-svc-btn" data-svc="${k}" disabled><span>${v.icon}</span>${v.label}<small>กด ${v.key}</small></button>`).join('')}</div></div></div>
+      <div class="dsp-step" id="st3"><div class="dsp-num">3</div><div class="dsp-body">
+        <label>เลขที่บริการ 13 หลัก (บาร์โค้ดบนสติ๊กเกอร์ไปรษณีย์<span id="d-svc-name"></span>)
+          <input id="d-track" class="dsp-input" autocomplete="off" placeholder="เช่น RJ310847607TH" disabled></label>
+        <div id="d-track-msg" class="dsp-msg"></div>
+        <label>ทะเบียนผู้ส่ง (เลขทะเบียนหนังสือ คั่นด้วย ,)
+          <input id="d-refs" autocomplete="off" placeholder="เช่น 19663,19789" disabled></label>
+        <div id="d-refs-sug" class="dsp-chips"></div>
+        <div style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-primary" id="d-add" disabled>💾 บันทึกรายการ</button><button class="btn" id="d-reset">ล้างช่อง</button></div>
+      </div></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-head"><h3 id="d-list-title">รายการรอยืนยัน</h3><span id="d-sum" class="muted"></span></div>
+    <div class="table-wrap" style="max-height:52vh"><table class="dsp-list">
+      <thead><tr><th style="width:56px">ลำดับ</th><th>ผู้รับ</th><th>รหัสไปรษณีย์</th><th>ลงทะเบียน</th><th>EMS</th><th>ทะเบียนผู้ส่ง</th><th>รหัส CUS</th><th style="width:150px"></th></tr></thead>
+      <tbody id="d-body"></tbody></table></div>
+    <div class="sticky-actions">
+      <span id="d-save-state" class="muted"></span><span class="spacer"></span>
+      ${editing ? '<a class="btn" href="#dispatch-history">ยกเลิกการแก้ไข</a>' : '<button class="btn btn-danger" id="d-clear">🗑 ล้างรายการทั้งหมด</button>'}
+      <button class="btn" id="d-preview">👁 ตัวอย่างใบฝากส่ง</button>
+      <button class="btn btn-primary" id="d-confirm">${editing ? '💾 บันทึกการแก้ไข' : '✔ ยืนยันจัดทำใบฝากส่ง'}</button>
+    </div>
+  </div>`;
+
+  // ---------- list ----------
+  const paintList = () => {
+    const reg = D.items.filter((i) => i.service === 'registered').length;
+    $('#d-list-title').textContent = editing ? `รายการในใบฝากส่ง (${D.items.length})` : `รายการรอยืนยัน (${D.items.length})`;
+    $('#d-sum').innerHTML = `ลงทะเบียน <b>${num(reg)}</b> · EMS <b>${num(D.items.length - reg)}</b>`;
+    $('#d-body').innerHTML = D.items.length ? D.items.map((i, n) => `<tr data-i="${n}"${i._new ? ' class="dsp-new"' : ''}>
+      <td class="r">${n + 1}</td><td><b>${esc(i.recipient_name)}</b></td><td>${esc(i.postcode || '')}</td>
+      <td>${i.service === 'registered' ? `<code>${esc(i.tracking_no)}</code>` : ''}</td><td>${i.service === 'ems' ? `<code>${esc(i.tracking_no)}</code>` : ''}</td>
+      <td>${esc(i.sender_refs || '')}</td><td class="muted">${esc(i.customer_code || '')}</td>
+      <td class="actions"><button class="btn btn-sm btn-icon" data-a="up" title="เลื่อนขึ้น" ${n ? '' : 'disabled'}>↑</button><button class="btn btn-sm btn-icon" data-a="down" title="เลื่อนลง" ${n < D.items.length - 1 ? '' : 'disabled'}>↓</button>
+        <button class="btn btn-sm btn-icon" data-a="edit" title="แก้ไข">✏️</button><button class="btn btn-sm btn-icon btn-danger" data-a="del" title="ลบ">🗑</button></td></tr>`).join('')
+      : `<tr><td colspan="8" class="empty">${editing ? 'ไม่มีรายการ' : 'ยังไม่มีรายการ — ยิงบาร์โค้ด CUS บนซองเพื่อเริ่ม'}</td></tr>`;
+    D.items.forEach((i) => { delete i._new; });
+    $('#d-confirm').disabled = !D.items.length; $('#d-preview').disabled = !D.items.length;
+    const cl = $('#d-clear'); if (cl) cl.disabled = !D.items.length;
+    $('#d-save-state').textContent = editing ? (D.dirty ? '● มีการแก้ไขที่ยังไม่บันทึก' : '') : (D.items.length ? 'บันทึกรายการรอยืนยันอัตโนมัติแล้ว (ปิดหน้าแล้วกลับมาทำต่อได้)' : '');
+  };
+
+  // draft: saved to the database after every change (one request at a time)
+  let chain = Promise.resolve();
+  const persist = () => {
+    if (editing) { D.dirty = true; paintList(); return chain; }
+    const items = D.items.map(itemPayload);
+    chain = chain.then(async () => {
+      $('#d-save-state').textContent = 'กำลังบันทึก...';
+      if (!items.length) {
+        if (D.id) await must(S.sb.rpc('save_dispatch', { p_id: D.id, p_action: 'discard', p_data: {} }));
+        D.id = null; D.d = null;
+      } else {
+        const rows = await must(S.sb.rpc('save_dispatch', { p_id: D.id, p_action: 'draft', p_data: { items } }));
+        if (rows?.[0]) { D.id = rows[0].id; D.d = rows[0]; }
+      }
+      paintList();
+    }).catch((e) => { $('#d-save-state').textContent = '⚠️ บันทึกไม่สำเร็จ'; fail(e); });
+    return chain;
+  };
+
+  // ---------- scanning steps ----------
+  const step = (n) => {
+    $('#st1').classList.toggle('active', n === 1); $('#st2').classList.toggle('active', n === 2); $('#st3').classList.toggle('active', n === 3);
+    $$('.dsp-svc-btn').forEach((b) => { b.disabled = !D.cust; b.classList.toggle('on', b.dataset.svc === D.service); });
+    const on3 = !!(D.cust && D.service);
+    $('#d-track').disabled = !on3; $('#d-refs').disabled = !on3; $('#d-add').disabled = !on3;
+    $('#d-svc-name').textContent = D.service ? ` ${svcLabel(D.service)}` : '';
+    if (n === 1) setTimeout(() => $('#d-cus').focus(), 0);
+    if (n === 2) setTimeout(() => $('.dsp-svc-btn')?.focus(), 0);
+    if (n === 3) setTimeout(() => $('#d-track').focus(), 0);
+  };
+  const msg = (cls, html) => { const el = $('#d-track-msg'); el.className = `dsp-msg ${cls}`; el.innerHTML = html; };
+  const resetScan = () => {
+    D.cust = null; D.service = null; D.refs = [];
+    $('#d-cus').value = ''; $('#d-track').value = ''; $('#d-refs').value = ''; $('#d-refs-sug').innerHTML = ''; msg('', '');
+    $('#d-cust').className = 'dsp-cust empty-cust'; $('#d-cust').textContent = 'ยังไม่ได้ยิงบาร์โค้ดผู้รับ';
+    step(1);
+  };
+
+  const showCustomer = async (c) => {
+    D.cust = c; D.service = null;
+    const area = areaLine(c.amphur, provName(c.province_id));
+    const inList = D.items.filter((i) => i.customer_id === c.id).length;
+    $('#d-cust').className = 'dsp-cust';
+    $('#d-cust').innerHTML = `<div class="dsp-cust-name">${esc(fullName(c))}</div>
+      <div>${esc(c.address || '')} ${esc(area)} <b>${esc(c.postcode || '')}</b></div>
+      <div class="muted">รหัส ${esc(c.code || '-')}${c.telephone ? ` · โทร. ${esc(c.telephone)}` : ''}${inList ? ` · <b style="color:var(--warn)">มีในรายการแล้ว ${inList} รายการ</b>` : ''}</div>`;
+    beep(true); step(2);
+    // ทะเบียนผู้ส่ง: เลขหนังสือที่ออกให้หน่วยงานนี้ภายใน 7 วัน (เลือก/แก้ได้)
+    try {
+      const since = new Date(Date.now() - 7 * 864e5).toISOString();
+      const ls = await must(S.sb.from('letters').select('id,doc_no,doc_number,created_at,status').eq('customer_id', c.id).neq('status', 'cancelled').gte('created_at', since).order('created_at', { ascending: false }).limit(12));
+      if (D.cust !== c) return;
+      const today = bkkDate();
+      D.refs = ls;
+      const pre = ls.filter((l) => bkkDate(new Date(l.created_at)) === today).map((l) => String(l.doc_no)).reverse();
+      $('#d-refs').value = pre.join(',');
+      $('#d-refs-sug').innerHTML = ls.length ? `<span class="muted">หนังสือที่ออกให้หน่วยงานนี้ (7 วัน):</span> ${ls.map((l) => `<button type="button" class="chip" data-ref="${l.doc_no}" title="${esc(l.doc_number)}">${esc(String(l.doc_no))} <small>${esc(fmtDate(l.created_at))}</small></button>`).join('')}` : '';
+      paintChips();
+    } catch { /* suggestions are optional */ }
+  };
+  const refList = () => $('#d-refs').value.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean);
+  const paintChips = () => { const cur = new Set(refList()); $$('#d-refs-sug .chip').forEach((b) => b.classList.toggle('on', cur.has(b.dataset.ref))); };
+  $('#d-refs').addEventListener('input', paintChips);
+  $('#d-refs-sug').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ref]'); if (!b) return;
+    const cur = refList(); const k = cur.indexOf(b.dataset.ref);
+    if (k >= 0) cur.splice(k, 1); else cur.push(b.dataset.ref);
+    $('#d-refs').value = cur.join(','); paintChips(); $('#d-refs').focus();
+  });
+
+  const findByCode = async (raw) => {
+    const code = normalizeScan(raw);
+    if (!code) return;
+    let rows = await must(S.sb.from('customers').select('*').eq('code', code).limit(2));
+    if (!rows.length && /^[A-Z]{2,}\d+$/.test(code)) rows = await must(S.sb.from('customers').select('*').ilike('code', code).limit(2));
+    if (rows.length) { $('#d-cus').value = code; return showCustomer(rows[0]); }
+    // not a code → search by name / address
+    const text = String(raw).trim();
+    const found = /[฀-๿a-z]/.test(text) && !/^[A-Z0-9]+$/.test(code) ? await searchCustomers(text, 30) : [];
+    if (!found.length) { beep(false); $('#d-cust').className = 'dsp-cust bad'; $('#d-cust').innerHTML = `ไม่พบรหัสผู้รับ <b>${esc(code)}</b> — ตรวจสอบบาร์โค้ด หรือพิมพ์ชื่อหน่วยงานเพื่อค้นหา`; $('#d-cus').select(); return; }
+    let pick = null;
+    await Swal.fire({
+      title: 'เลือกผู้รับ', width: 'min(760px, 96vw)', showConfirmButton: false, showCloseButton: true,
+      html: `<div class="table-wrap" style="max-height:60vh"><table><tbody>${found.map((c, i) => `<tr class="pick" data-i="${i}" style="cursor:pointer"><td><b>${esc(fullName(c))}</b><div class="muted" style="font-size:13px">${esc(c.address || '')} ${esc(areaLine(c.amphur, provName(c.province_id)))} ${esc(c.postcode || '')} · ${esc(c.code || '')}</div></td></tr>`).join('')}</tbody></table></div>`,
+      didOpen: (p) => p.querySelectorAll('tr.pick').forEach((tr) => tr.addEventListener('click', () => { pick = found[Number(tr.dataset.i)]; Swal.close(); })),
+    });
+    if (pick) { $('#d-cus').value = pick.code || ''; showCustomer(pick); } else step(1);
+  };
+  $('#d-cus').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); findByCode(e.target.value).catch(fail); } });
+  $('#d-cus-go').addEventListener('click', () => findByCode($('#d-cus').value).catch(fail));
+
+  const chooseService = (k) => { if (!D.cust || !SERVICE[k]) return; D.service = k; msg('', ''); step(3); };
+  $('.dsp-svc').addEventListener('click', (e) => { const b = e.target.closest('[data-svc]'); if (b) chooseService(b.dataset.svc); });
+  $('.dsp-scan').addEventListener('keydown', (e) => {
+    if (e.target.matches('input,textarea,select') || !D.cust) return;
+    const k = Object.entries(SERVICE).find(([, v]) => v.key === e.key)?.[0];
+    if (k) { e.preventDefault(); chooseService(k); }
+  });
+
+  /** Validate the scanned item number. Returns the clean number or null. */
+  const checkTrack = async () => {
+    const no = normalizeScan($('#d-track').value);
+    $('#d-track').value = no;
+    if (!TRACK_RE.test(no)) { beep(false); msg('bad', `✕ เลขที่บริการต้องมี 13 หลัก (อักษร 2 ตัว + ตัวเลข 9 หลัก + อักษร 2 ตัว เช่น RJ310847607TH)`); $('#d-track').select(); return null; }
+    const isEms = no[0] === 'E';
+    if ((D.service === 'ems') !== isEms) {
+      beep(false);
+      const want = isEms ? 'ems' : 'registered';
+      const r = await Swal.fire({ icon: 'warning', title: 'ประเภทบริการไม่ตรงกับเลขที่บริการ?', html: `เลข <b>${esc(no)}</b> ${isEms ? 'ขึ้นต้นด้วย E ซึ่งมักเป็น <b>EMS</b>' : 'มักเป็น <b>ลงทะเบียน</b>'}<br>แต่เลือกประเภท <b>${svcLabel(D.service)}</b>`,
+        showDenyButton: true, showCancelButton: true, confirmButtonText: `เปลี่ยนเป็น ${svcLabel(want)}`, denyButtonText: `ใช้ ${svcLabel(D.service)} ตามที่เลือก`, cancelButtonText: 'ยิงใหม่' });
+      if (r.isDismissed) { $('#d-track').select(); return null; }
+      if (r.isConfirmed) { D.service = want; step(3); $('#d-track').value = no; }
+    }
+    if (!s10CheckOk(no)) {
+      beep(false);
+      const go = await ask('เลขตรวจสอบไม่ถูกต้อง', `เลข <b>${esc(no)}</b> มีหลักตรวจสอบ (หลักที่ 11) ไม่ตรงตามมาตรฐานไปรษณีย์ — อาจยิงหรือพิมพ์ผิด<br>ต้องการใช้เลขนี้ต่อหรือไม่?`, { icon: 'warning', confirmButtonText: 'ใช้เลขนี้', cancelButtonText: 'ยิงใหม่' });
+      if (!go) { $('#d-track').select(); return null; }
+    }
+    if (D.items.some((i) => i.tracking_no === no)) { beep(false); msg('bad', `✕ เลข ${esc(no)} มีในรายการนี้แล้ว`); $('#d-track').select(); return null; }
+    try {
+      const used = await must(S.sb.from('dispatch_items').select('dispatch_id').eq('tracking_no', no).limit(5));
+      const others = used.filter((u) => u.dispatch_id !== D.id).map((u) => u.dispatch_id);
+      if (others.length) {
+        const ds = await must(S.sb.from('dispatches').select('id,status,dispatch_date,round_no,created_by_name').in('id', others));
+        const conf = ds.filter((x) => x.status === 'confirmed');
+        if (conf.length) { beep(false); msg('bad', `✕ เลข ${esc(no)} อยู่ในใบฝากส่งวันที่ ${esc(thDateLong(conf[0].dispatch_date))}${conf[0].round_no ? ` ครั้งที่ ${esc(conf[0].round_no)}` : ''} แล้ว`); $('#d-track').select(); return null; }
+        const dr = ds.find((x) => x.status === 'draft');
+        if (dr) msg('warn', `⚠ เลขนี้อยู่ในรายการรอยืนยันของ ${esc(dr.created_by_name || 'ผู้ใช้อื่น')} ด้วย`);
+      }
+    } catch { /* the database checks again when confirming */ }
+    if (!$('#d-track-msg').classList.contains('warn')) msg('ok', `✓ ${esc(no)} · ${svcLabel(D.service)}`);
+    return no;
+  };
+  $('#d-track').addEventListener('input', () => msg('', ''));
+  $('#d-track').addEventListener('keydown', async (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (await checkTrack()) { beep(true); $('#d-refs').focus(); $('#d-refs').select(); }
+  });
+  const addItem = async () => {
+    if (!D.cust || !D.service) return;
+    const no = await checkTrack(); if (!no) return;
+    const c = D.cust;
+    D.items.push({ customer_id: c.id, customer_code: c.code || null, recipient_name: fullName(c), postcode: c.postcode || null, service: D.service, tracking_no: no,
+      sender_refs: refList().join(',') || null, scanned_by_name: S.profile.full_name || S.profile.email, _new: true });
+    beep(true); paintList(); persist();
+    const tw = $('.dsp-list').closest('.table-wrap'); tw.scrollTop = tw.scrollHeight;
+    ok(`เพิ่ม ${no} แล้ว`);
+    resetScan();
+  };
+  $('#d-refs').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addItem().catch(fail); } });
+  $('#d-add').addEventListener('click', () => addItem().catch(fail));
+  $('#d-reset').addEventListener('click', resetScan);
+
+  // ---------- list actions ----------
+  $('#d-body').addEventListener('click', async (e) => {
+    const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
+    const n = Number(e.target.closest('tr').dataset.i); const it = D.items[n];
+    if (a === 'up' && n > 0) { [D.items[n - 1], D.items[n]] = [D.items[n], D.items[n - 1]]; paintList(); return persist(); }
+    if (a === 'down' && n < D.items.length - 1) { [D.items[n + 1], D.items[n]] = [D.items[n], D.items[n + 1]]; paintList(); return persist(); }
+    if (a === 'del') {
+      if (!(await ask('ลบรายการนี้?', `${esc(it.recipient_name)}<br><code>${esc(it.tracking_no)}</code>`, { icon: 'warning', confirmButtonText: 'ลบ', confirmButtonColor: '#c62828' }))) return;
+      D.items.splice(n, 1); paintList(); return persist();
+    }
+    if (a === 'edit') {
+      const r = await Swal.fire({
+        title: 'แก้ไขรายการ', width: 620, focusConfirm: false,
+        html: `<div class="swal-form">
+          <label class="full">ผู้รับ<input id="de-name" value="${esc(it.recipient_name)}"></label>
+          <label>รหัสไปรษณีย์<input id="de-pc" value="${esc(it.postcode || '')}"></label>
+          <label>ประเภทบริการ<select id="de-svc">${Object.entries(SERVICE).map(([k, v]) => opt(k, v.label, it.service)).join('')}</select></label>
+          <label>เลขที่บริการ (13 หลัก)<input id="de-no" value="${esc(it.tracking_no)}"></label>
+          <label>ทะเบียนผู้ส่ง<input id="de-refs" value="${esc(it.sender_refs || '')}"></label></div>`,
+        showCancelButton: true, confirmButtonText: 'บันทึก', cancelButtonText: 'ยกเลิก', reverseButtons: true,
+        preConfirm: () => {
+          const no = normalizeScan($('#de-no').value);
+          if (!val('de-name')) return Swal.showValidationMessage('กรุณากรอกผู้รับ');
+          if (!TRACK_RE.test(no)) return Swal.showValidationMessage('เลขที่บริการต้องมี 13 หลัก เช่น RJ310847607TH');
+          if (D.items.some((x, k) => k !== n && x.tracking_no === no)) return Swal.showValidationMessage('เลขที่บริการนี้มีในรายการแล้ว');
+          return { recipient_name: val('de-name'), postcode: val('de-pc') || null, service: $('#de-svc').value, tracking_no: no, sender_refs: val('de-refs').split(/[,\s]+/).filter(Boolean).join(',') || null };
+        },
+      });
+      if (!r.isConfirmed) return;
+      Object.assign(it, r.value); paintList(); persist();
+    }
+  });
+  $('#d-clear')?.addEventListener('click', async () => {
+    if (!(await ask('ล้างรายการรอยืนยันทั้งหมด?', `${D.items.length} รายการจะถูกลบ (ยังไม่ได้จัดทำใบฝากส่ง)`, { icon: 'warning', confirmButtonText: 'ล้างทั้งหมด', confirmButtonColor: '#c62828' }))) return;
+    D.items = []; paintList(); persist();
+  });
+  $('#d-preview').addEventListener('click', () => previewDispatch({ ...(D.d || {}), dispatch_date: D.d?.dispatch_date || bkkDate(), signer_id: D.d?.signer_id || S.profile.id, signer_name: D.d?.signer_name || (S.mySig?.sign_name || S.profile.full_name) }, D.items, { printable: false }).catch(fail));
+  $('#d-confirm').addEventListener('click', async () => {
+    if (!D.items.length) return;
+    await chain;
+    const h = await dispatchHeaderForm(D, { editing });
+    if (!h) return;
+    try {
+      loading(editing ? 'กำลังบันทึกการแก้ไข...' : 'กำลังจัดทำใบฝากส่ง...');
+      const rows = await must(S.sb.rpc('save_dispatch', { p_id: D.id, p_action: editing ? 'edit' : 'confirm', p_data: { ...h.data, items: D.items.map(itemPayload) }, p_reason: h.reason || null }));
+      const d = rows[0];
+      const items = await must(S.sb.from('dispatch_items').select('*').eq('dispatch_id', d.id).order('seq'));
+      const r = await Swal.fire({ icon: 'success', title: editing ? 'บันทึกการแก้ไขแล้ว' : 'จัดทำใบฝากส่งแล้ว',
+        html: `วันที่ ${esc(thDateLong(d.dispatch_date))}${d.round_no ? ` · ฝากส่งครั้งที่ ${esc(d.round_no)}` : ''}<br>${num(d.item_count)} รายการ (ลงทะเบียน ${num(d.registered_count)} · EMS ${num(d.ems_count)})`,
+        showCancelButton: true, confirmButtonText: '🖨️ พิมพ์ใบฝากส่ง', cancelButtonText: 'ปิด', reverseButtons: true });
+      if (r.isConfirmed) await printDispatch(d, items);
+      if (editing) location.hash = 'dispatch-history'; else route();
+    } catch (e) { fail(e); }
+  });
+  view().addEventListener('click', (e) => { if (e.target.closest('a[href="#dispatch-history"]') && editing && D.dirty && !confirm('มีการแก้ไขที่ยังไม่บันทึก ต้องการออกจากหน้านี้?')) e.preventDefault(); });
+
+  paintList(); step(1);
+}
+
+// ---------------------------------------------------------------------
+//  ประวัติใบฝากส่ง — ดู / พิมพ์ / แก้ไข (ต้องระบุเหตุผล) / ประวัติการแก้ไข / ยกเลิก
+// ---------------------------------------------------------------------
+async function viewDispatchHistory() {
+  const today = bkkDate();
+  S.dh = S.dh || { from: `${today.slice(0, 8)}01`, to: today, status: '', q: '' };
+  const H = S.dh;
+  $('#topbar-right').innerHTML = `<button class="btn" id="dh-settings">⚙️ หัวใบฝากส่ง / ใบอนุญาต</button><a class="btn btn-primary" href="#dispatch">📷 ยิงบาร์โค้ดฝากส่ง</a>`;
+  view().innerHTML = `<div class="card">
+    <div class="toolbar">
+      <label>ตั้งแต่วันที่<input type="date" id="h-from" value="${H.from}"></label>
+      <label>ถึงวันที่<input type="date" id="h-to" value="${H.to}"></label>
+      <label>สถานะ<select id="h-status">${[['', 'ทั้งหมด'], ['confirmed', 'ใช้งาน'], ['cancelled', 'ยกเลิก']].map(([v, l]) => opt(v, l, H.status)).join('')}</select></label>
+      <label class="grow">ค้นหาเลขที่บริการ / ผู้รับ / ทะเบียนผู้ส่ง<input id="h-q" value="${esc(H.q)}" placeholder="เช่น RJ310847607TH หรือ ศาลจังหวัดขอนแก่น"></label>
+      <div style="display:flex;gap:6px"><button class="btn btn-sm" data-r="month">เดือนนี้</button><button class="btn btn-sm" data-r="last">เดือนก่อน</button><button class="btn btn-sm" data-r="year">ปีนี้</button></div>
+    </div>
+    <div class="table-wrap" style="max-height:66vh"><table>
+      <thead><tr><th>วันที่ฝากส่ง</th><th>ครั้งที่</th><th class="r">ลงทะเบียน</th><th class="r">EMS</th><th class="r">รวม</th><th>ผู้รับผิดชอบ</th><th>จัดทำโดย</th><th>แก้ไข</th><th>สถานะ</th><th></th></tr></thead>
+      <tbody id="h-body"><tr><td colspan="10" class="empty">กำลังโหลด...</td></tr></tbody></table></div>
+    <p class="muted" style="font-size:13px;margin:8px 0 0">ใบฝากส่งที่ยืนยันแล้วแก้ไขได้ตลอดเวลา แต่ต้องระบุเหตุผลทุกครั้ง ระบบเก็บข้อมูลก่อนและหลังแก้ไขไว้ในประวัติ</p>
+  </div>`;
+  let rows = [];
+  const load = async () => {
+    H.from = $('#h-from').value || today; H.to = $('#h-to').value || H.from; H.status = $('#h-status').value; H.q = $('#h-q').value.trim();
+    let qb = S.sb.from('dispatches').select('*').neq('status', 'draft').gte('dispatch_date', H.from).lte('dispatch_date', H.to);
+    if (H.status) qb = qb.eq('status', H.status);
+    try {
+      if (H.q) {
+        const t = clean(normalizeScan(H.q).match(/^[A-Z]{2}\d/) ? normalizeScan(H.q) : H.q);
+        const hits = await must(S.sb.from('dispatch_items').select('dispatch_id').or(`tracking_no.ilike.%${t}%,recipient_name.ilike.%${t}%,sender_refs.ilike.%${t}%,customer_code.ilike.%${t}%`).limit(500));
+        qb = qb.in('id', [...new Set(hits.map((h) => h.dispatch_id))]);
+      }
+      rows = await must(qb.order('dispatch_date', { ascending: false }).order('round_no', { ascending: false }).limit(500));
+    } catch (e) { $('#h-body').innerHTML = `<tr><td colspan="10" class="empty">${esc(thaiError(e))}</td></tr>`; return; }
+    $('#h-body').innerHTML = rows.length ? rows.map((d) => `<tr data-id="${d.id}"${d.status === 'cancelled' ? ' class="zero"' : ''}>
+      <td style="white-space:nowrap"><b>${esc(thDateLong(d.dispatch_date))}</b></td><td>${d.round_no ? esc(d.round_no) : '-'}</td>
+      <td class="r">${num(d.registered_count)}</td><td class="r">${num(d.ems_count)}</td><td class="r"><b>${num(d.item_count)}</b></td>
+      <td>${esc(d.signer_name || '')}</td><td>${esc(d.confirmed_by_name || d.created_by_name || '')}<div class="muted" style="font-size:12px">${esc(fmtDT(d.confirmed_at || d.created_at))}</div></td>
+      <td>${d.edit_count ? `<button class="btn btn-sm" data-a="log">${num(d.edit_count)} ครั้ง</button>` : '<button class="btn btn-sm btn-ghost" data-a="log">ประวัติ</button>'}</td>
+      <td>${d.status === 'cancelled' ? `<span class="badge b-cancelled" title="${esc(d.cancel_reason || '')}">ยกเลิก</span>` : '<span class="badge b-printed">ใช้งาน</span>'}</td>
+      <td class="actions" style="white-space:nowrap"><button class="btn btn-sm" data-a="view">👁 ดู</button><button class="btn btn-sm btn-primary" data-a="print">🖨️ พิมพ์</button>
+        ${d.status === 'confirmed' ? '<button class="btn btn-sm" data-a="edit">✏️ แก้ไข</button><button class="btn btn-sm btn-danger" data-a="cancel">ยกเลิก</button>' : ''}</td></tr>`).join('')
+      : '<tr><td colspan="10" class="empty">ไม่พบใบฝากส่งในช่วงเวลานี้</td></tr>';
+  };
+  const reload = debounce(load, 300);
+  ['h-from', 'h-to', 'h-status'].forEach((id) => $(`#${id}`).addEventListener('change', load));
+  $('#h-q').addEventListener('input', reload);
+  view().querySelectorAll('[data-r]').forEach((b) => b.addEventListener('click', () => {
+    const d = new Date(`${today}T00:00:00Z`);
+    if (b.dataset.r === 'month') { $('#h-from').value = `${today.slice(0, 8)}01`; $('#h-to').value = today; }
+    if (b.dataset.r === 'last') { d.setUTCDate(0); $('#h-to').value = d.toISOString().slice(0, 10); $('#h-from').value = `${$('#h-to').value.slice(0, 8)}01`; }
+    if (b.dataset.r === 'year') { $('#h-from').value = `${today.slice(0, 4)}-01-01`; $('#h-to').value = today; }
+    load();
+  }));
+  $('#h-body').addEventListener('click', async (e) => {
+    const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
+    const d = rows.find((x) => x.id === Number(e.target.closest('tr').dataset.id));
+    try {
+      if (a === 'edit') { S.dspEditId = d.id; location.hash = 'dispatch'; return; }
+      if (a === 'log') return dispatchLogDialog(d);
+      if (a === 'cancel') {
+        const r = await Swal.fire({ icon: 'warning', title: 'ยกเลิกใบฝากส่งนี้?', html: `วันที่ ${esc(thDateLong(d.dispatch_date))}${d.round_no ? ` ครั้งที่ ${esc(d.round_no)}` : ''} · ${num(d.item_count)} รายการ<br><span class="muted">เลขที่บริการในใบนี้จะนำไปใช้ในใบฝากส่งอื่นได้ · ดูย้อนหลังได้ในประวัติ</span>`,
+          input: 'textarea', inputLabel: 'เหตุผลการยกเลิก', inputValidator: (v) => (!v.trim() ? 'กรุณาระบุเหตุผล' : undefined),
+          showCancelButton: true, confirmButtonText: 'ยกเลิกใบฝากส่ง', cancelButtonText: 'ปิด', confirmButtonColor: '#c62828', reverseButtons: true });
+        if (!r.isConfirmed) return;
+        await must(S.sb.rpc('save_dispatch', { p_id: d.id, p_action: 'cancel', p_data: {}, p_reason: r.value.trim() }));
+        ok('ยกเลิกใบฝากส่งแล้ว'); return load();
+      }
+      const x = await loadDispatch(d.id);
+      if (a === 'print') return printDispatch(x.d, x.items);
+      if (a === 'view') return previewDispatch(x.d, x.items, { title: `ใบฝากส่งวันที่ ${thDateLong(x.d.dispatch_date)}${x.d.round_no ? ` ครั้งที่ ${x.d.round_no}` : ''}${x.d.status === 'cancelled' ? ' (ยกเลิก)' : ''}` });
+    } catch (er) { fail(er); }
+  });
+  $('#dh-settings').addEventListener('click', async () => { if (await dispatchSettingsForm()) ok('บันทึกแล้ว'); });
+  load();
+}
+
+/** What changed between two snapshots (header + items by item number). */
+function dispatchDiff(before, after) {
+  if (!before) return [];
+  const out = [];
+  const b = before.dispatch || {}, a = after?.dispatch || {};
+  if (String(b.dispatch_date || '').slice(0, 10) !== String(a.dispatch_date || '').slice(0, 10)) out.push(`วันที่ ${thDateLong(b.dispatch_date)} → ${thDateLong(a.dispatch_date)}`);
+  if ((b.round_no ?? null) !== (a.round_no ?? null)) out.push(`ครั้งที่ ${b.round_no ?? '-'} → ${a.round_no ?? '-'}`);
+  if ((b.signer_name || '') !== (a.signer_name || '')) out.push(`ผู้รับผิดชอบ ${b.signer_name || '-'} → ${a.signer_name || '-'}`);
+  if ((b.status || '') !== (a.status || '')) out.push(`สถานะ ${b.status === 'cancelled' ? 'ยกเลิก' : 'ใช้งาน'} → ${a.status === 'cancelled' ? 'ยกเลิก' : 'ใช้งาน'}`);
+  const key = (i) => i.tracking_no;
+  const bi = new Map((before.items || []).map((i) => [key(i), i])), ai = new Map((after?.items || []).map((i) => [key(i), i]));
+  for (const [k, i] of ai) if (!bi.has(k)) out.push(`<span class="d-add">+ เพิ่ม ${esc(k)} (${svcLabel(i.service)}) ${esc(i.recipient_name)}</span>`);
+  for (const [k, i] of bi) if (!ai.has(k)) out.push(`<span class="d-del">− ลบ ${esc(k)} (${svcLabel(i.service)}) ${esc(i.recipient_name)}</span>`);
+  for (const [k, i] of ai) {
+    const o = bi.get(k); if (!o) continue;
+    const ch = [];
+    if (o.recipient_name !== i.recipient_name) ch.push(`ผู้รับ "${esc(o.recipient_name)}" → "${esc(i.recipient_name)}"`);
+    if ((o.postcode || '') !== (i.postcode || '')) ch.push(`รหัสไปรษณีย์ ${esc(o.postcode || '-')} → ${esc(i.postcode || '-')}`);
+    if (o.service !== i.service) ch.push(`${svcLabel(o.service)} → ${svcLabel(i.service)}`);
+    if ((o.sender_refs || '') !== (i.sender_refs || '')) ch.push(`ทะเบียนผู้ส่ง ${esc(o.sender_refs || '-')} → ${esc(i.sender_refs || '-')}`);
+    if (o.seq !== i.seq) ch.push(`ลำดับ ${o.seq} → ${i.seq}`);
+    if (ch.length) out.push(`✎ ${esc(k)}: ${ch.join(' · ')}`);
+  }
+  return out;
+}
+
+async function dispatchLogDialog(d) {
+  const logs = await must(S.sb.from('dispatch_logs').select('*').eq('dispatch_id', d.id).order('created_at'));
+  const ACT = { confirm: 'ยืนยันจัดทำ', edit: 'แก้ไข', cancel: 'ยกเลิก' };
+  await Swal.fire({
+    title: `ประวัติใบฝากส่งวันที่ ${thDateLong(d.dispatch_date)}${d.round_no ? ` ครั้งที่ ${d.round_no}` : ''}`, width: 'min(900px, 96vw)', confirmButtonText: 'ปิด',
+    html: logs.length ? `<div class="dsp-log">${logs.map((l, n) => {
+      const diff = dispatchDiff(l.before_data, l.after_data);
+      return `<div class="dsp-log-item"><div class="dsp-log-head"><span class="badge ${l.action === 'cancel' ? 'b-cancelled' : l.action === 'edit' ? 'b-issued' : 'b-printed'}">${ACT[l.action] || esc(l.action)}</span>
+        <b>${esc(l.changed_by_name || '')}</b> <span class="muted">${esc(fmtDT(l.created_at))}</span>
+        ${l.after_data ? `<button class="btn btn-sm" data-v="${n}">ดูฉบับนี้</button>` : ''}</div>
+        ${l.reason ? `<div class="dsp-log-reason">เหตุผล: ${esc(l.reason)}</div>` : ''}
+        ${diff.length ? `<ul>${diff.map((x) => `<li>${x}</li>`).join('')}</ul>` : l.action === 'confirm' ? `<div class="muted">${num(l.after_data?.items?.length || 0)} รายการ</div>` : ''}</div>`;
+    }).join('')}</div>` : '<div class="empty">ยังไม่มีประวัติ</div>',
+    didOpen: (p) => p.querySelectorAll('[data-v]').forEach((b) => b.addEventListener('click', () => {
+      const l = logs[Number(b.dataset.v)];
+      previewDispatch(l.after_data.dispatch, l.after_data.items, { title: `ฉบับหลัง${ACT[l.action] || ''} ${fmtDT(l.created_at)}`, printable: false }).catch(fail);
+    })),
+  });
+}
+
+/** Header texts of the dispatch report (admins) + postal permit number (every envelope user). */
+async function dispatchSettingsForm() {
+  const s = S.settings; const adm = isAdmin();
+  const r = await Swal.fire({
+    title: 'หัวใบฝากส่ง / ใบอนุญาต', width: 640, focusConfirm: false,
+    html: `<div class="swal-form">
+      <label class="full">เรียน<input id="ds-to" value="${esc(s.dispatch_to || '')}" placeholder="หัวหน้าที่ทำการไปรษณีย์อุดรธานี" ${adm ? '' : 'disabled'}></label>
+      <label class="full">หน่วยงาน (ว่าง = ใช้ชื่อหน่วยงานในตั้งค่า: ${esc(s.org_name || '')})<input id="ds-org" value="${esc(s.dispatch_org || '')}" placeholder="${esc(s.org_name || '')}" ${adm ? '' : 'disabled'}></label>
+      <label class="full">ที่ทำการไปรษณีย์ (บรรทัด "ฝากส่งครั้งที่")<input id="ds-post" value="${esc(s.dispatch_post || '')}" placeholder="ปท.อุดรธานี 41000" ${adm ? '' : 'disabled'}></label>
+      <label>ใบอนุญาตเลขที่ (หน้า /)<input id="ds-pno" value="${esc(s.permit_no || '')}" placeholder="เช่น 9"></label>
+      <label>ส่วนหลัง / (ปี)<input id="ds-pyr" value="${esc(s.permit_year || '')}" placeholder="เช่น 2521"></label>
+      <p class="full muted" style="margin:0;font-size:13px">เลขที่ใบอนุญาตใช้ร่วมกับช่องค่าฝากส่งบนซอง${adm ? '' : ' · ข้อความหัวใบฝากส่งแก้ได้เฉพาะผู้ดูแลระบบ'}</p></div>`,
+    showCancelButton: true, confirmButtonText: 'บันทึก', cancelButtonText: 'ยกเลิก', reverseButtons: true,
+    preConfirm: () => ({ to: val('ds-to'), org: val('ds-org'), post: val('ds-post'), pno: val('ds-pno'), pyr: val('ds-pyr') }),
+  });
+  if (!r.isConfirmed) return false;
+  const v = r.value;
+  try {
+    if (adm) {
+      const rows = await must(S.sb.from('settings').update({ dispatch_to: v.to || null, dispatch_org: v.org || null, dispatch_post: v.post || null }).eq('id', 1).select());
+      if (rows[0]) S.settings = { ...S.settings, ...rows[0] };
+    }
+    if ((v.pno || '') !== (s.permit_no || '') || (v.pyr || '') !== (s.permit_year || '')) {
+      const rows = await must(S.sb.rpc('set_permit', { p_no: v.pno || null, p_year: v.pyr || null }));
+      const row = Array.isArray(rows) ? rows[0] : rows;
+      S.settings = { ...S.settings, permit_no: row?.permit_no ?? (v.pno || null), permit_year: row?.permit_year ?? (v.pyr || null) };
+    }
+    return true;
+  } catch (e) { fail(e); return false; }
 }
 
 boot().catch((e) => { console.error(e); show('#login-screen'); fail(e); });
