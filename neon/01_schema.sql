@@ -253,32 +253,67 @@ create trigger customers_bw before insert or update on public.customers
 -- ---------------------------------------------------------------------
 -- p_doc_no: the number after "/" for the first letter, typed (or accepted) by the
 -- officer on the issue page; null = next running number. The rest follow +1 each.
+-- p_doc_nos: the same box when the officer types several numbers, e.g. '19267,19654':
+--   1 recipient  → one letter (one envelope) carrying all the numbers: ศย 304.019/19267,19654
+--   n recipients → n numbers, one for each recipient in order
+-- Numbers inside such a list are never handed out again by the running number.
 drop function if exists public.issue_letters(int, bigint[], text, text, text);
+drop function if exists public.issue_letters(int, bigint[], text, text, text, int);
 create or replace function public.issue_letters(
   p_book_id      int,
   p_customer_ids bigint[],
   p_subject      text default null,
   p_urgency      text default 'ปกติ',
   p_envelope     text default 'white',
-  p_doc_no       int  default null
+  p_doc_no       int  default null,
+  p_doc_nos      text default null
 ) returns setof public.letters
 language plpgsql security definer set search_path = public as $$
 declare
-  b      public.books;
-  c      record;
-  cur_y  int := public.be_year();
-  me     text;
-  new_id bigint;
-  ids    bigint[] := '{}';
-  n      int;
-  last_no int;
-  taken  text;
+  b        public.books;
+  c        record;
+  cur_y    int := public.be_year();
+  me       text;
+  new_id   bigint;
+  ids      bigint[] := '{}';
+  n        int;
+  k        int;
+  i        int := 0;
+  last_no  int;
+  taken    text;
+  nums     int[];
+  reserved int[];
+  mode     text := 'run';   -- run | multi | each
+  this_no  int;
+  this_txt text;
 begin
   if not public.is_envelope_user() then
     raise exception 'ไม่มีสิทธิ์ใช้งานระบบพิมพ์ซอง กรุณาติดต่อผู้ดูแลระบบ';
   end if;
   if p_customer_ids is null or array_length(p_customer_ids,1) is null then
     raise exception 'กรุณาเลือกผู้รับอย่างน้อย 1 รายการ';
+  end if;
+  n := array_length(p_customer_ids,1);
+
+  if nullif(btrim(coalesce(p_doc_nos, ''), E' ,\t'), '') is not null then
+    if btrim(p_doc_nos, E' ,\t') !~ '^[0-9]+([[:space:],]+[0-9]+)*$' then
+      raise exception 'เลขที่หนังสือใส่ได้เฉพาะตัวเลข ถ้ามีหลายเลขให้คั่นด้วย , (เช่น 19267,19654)';
+    end if;
+    select array_agg(x::int order by o) into nums
+      from regexp_split_to_table(btrim(p_doc_nos, E' ,\t'), '[[:space:],]+') with ordinality as t(x, o);
+    if exists (select 1 from unnest(nums) v where v < 1) then
+      raise exception 'เลขที่หนังสือต้องเป็นเลขจำนวนเต็มตั้งแต่ 1 ขึ้นไป';
+    end if;
+    k := array_length(nums, 1);
+    if (select count(distinct v) from unnest(nums) v) <> k then
+      raise exception 'เลขที่หนังสือซ้ำกันในช่องที่กรอก';
+    end if;
+    if k = 1 then p_doc_no := nums[1];
+    elsif n = 1 then mode := 'multi';
+    elsif k = n then mode := 'each';
+    else
+      raise exception 'กรอกเลขที่หนังสือ % เลข แต่เลือกผู้รับ % รายการ — กรอก 1 เลข (ระบบรันต่อให้) หรือกรอกให้ครบ 1 เลขต่อ 1 ผู้รับ', k, n;
+    end if;
   end if;
 
   select * into b from public.books where id = p_book_id for update;
@@ -290,17 +325,31 @@ begin
     update public.books set year = cur_y, next_no = 1 where id = b.id returning * into b;
   end if;
 
+  -- numbers already used inside multi-number letters (ศย 304.019/19267,19654)
+  select coalesce(array_agg(distinct x::int), '{}') into reserved
+    from public.letters l, regexp_split_to_table(substring(l.doc_number from '[^/]*$'), '[[:space:],]+') as x
+   where l.book_id = b.id and l.year = b.year and l.doc_number like '%,%' and x ~ '^[0-9]+$';
+
   -- never re-use a number, even if an admin moved next_no backwards
   b.next_no := greatest(b.next_no,
     (select coalesce(max(doc_no), 0) + 1 from public.letters where book_id = b.id and year = b.year));
   last_no := b.next_no;  -- what the book's next_no must be at least, afterwards
 
-  if p_doc_no is not null then
+  if mode <> 'run' then
+    select string_agg(b.prefix || '/' || v, ', ' order by v) into taken
+      from unnest(nums) v
+     where v = any(reserved)
+        or exists (select 1 from public.letters where book_id = b.id and year = b.year and doc_no = v);
+    if taken is not null then
+      raise exception 'เลขที่ % ถูกใช้ไปแล้วในปี % (รวมรายการที่ยกเลิก) กรุณาแก้เลขที่หนังสือ', taken, b.year;
+    end if;
+  elsif p_doc_no is not null then
     if p_doc_no < 1 then raise exception 'เลขที่หนังสือต้องเป็นเลขจำนวนเต็มตั้งแต่ 1 ขึ้นไป'; end if;
-    n := array_length(p_customer_ids,1);
-    select string_agg(b.prefix || '/' || doc_no, ', ' order by doc_no) into taken
-      from public.letters
-     where book_id = b.id and year = b.year and doc_no between p_doc_no and p_doc_no + n - 1;
+    select string_agg(b.prefix || '/' || v, ', ' order by v) into taken
+      from (select doc_no as v from public.letters
+             where book_id = b.id and year = b.year and doc_no between p_doc_no and p_doc_no + n - 1
+            union
+            select r from unnest(reserved) r where r between p_doc_no and p_doc_no + n - 1) t;
     if taken is not null then
       raise exception 'เลขที่ % ถูกใช้ไปแล้วในปี % (รวมรายการที่ยกเลิก) กรุณาแก้เลขที่หนังสือ', taken, b.year;
     end if;
@@ -317,17 +366,28 @@ begin
     left join public.titles t on t.id = cu.title_id
     order by ids.ord
   loop
+    i := i + 1;
+    if mode = 'multi' then
+      this_no := nums[1]; this_txt := array_to_string(nums, ',');
+    elsif mode = 'each' then
+      this_no := nums[i]; this_txt := nums[i]::text;
+    else
+      if p_doc_no is null then
+        while b.next_no = any(reserved) loop b.next_no := b.next_no + 1; end loop;
+      end if;
+      this_no := b.next_no; this_txt := b.next_no::text;
+      b.next_no := b.next_no + 1;
+    end if;
     insert into public.letters (book_id, year, doc_no, doc_number, customer_id,
         recipient_name, recipient_address, recipient_amphur, recipient_province, recipient_postcode, recipient_code,
         subject, urgency, envelope, created_by, created_by_name)
-    values (b.id, b.year, b.next_no, b.prefix || '/' || b.next_no, c.id,
+    values (b.id, b.year, this_no, b.prefix || '/' || this_txt, c.id,
         trim(case when coalesce(c.title_id,0) > 0 then c.title_name || ' ' else '' end || c.name),
         c.address, c.amphur, nullif(c.province_name,'-'), c.postcode, c.code,
         nullif(trim(p_subject),''), coalesce(p_urgency,'ปกติ'), coalesce(p_envelope,'white'),
         auth.uid(), me)
     returning id into new_id;
     ids := ids || new_id;
-    b.next_no := b.next_no + 1;
   end loop;
 
   if array_length(ids,1) is null then
@@ -515,7 +575,7 @@ create policy "profiles self" on public.profiles for select to authenticated usi
 drop policy if exists "profiles admin" on public.profiles;
 create policy "profiles admin" on public.profiles for update to authenticated using (public.is_admin()) with check (public.is_admin());
 
-grant execute on function public.issue_letters(int, bigint[], text, text, text, int) to authenticated;
+grant execute on function public.issue_letters(int, bigint[], text, text, text, int, text) to authenticated;
 grant execute on function public.set_permit(text, text) to authenticated;
 grant execute on function public.mark_printed(bigint[], text) to authenticated;
 grant execute on function public.cancel_letter(bigint, text) to authenticated;

@@ -42,27 +42,64 @@ function handle_rpc() {
         // never re-use a number, even if an admin moved next_no backwards
         $next = max($next, (int)q_val('SELECT COALESCE(MAX(doc_no), 0) + 1 FROM letters WHERE book_id = ? AND year = ?', [$bk['id'], $year]));
         $floor = $next; // the book's next_no is never moved below this
-        // the number after "/" typed (or accepted) by the officer on the issue page
+        // numbers already used inside multi-number letters (ศย 304.019/19267,19654)
+        $reserved = [];
+        foreach (q_all("SELECT doc_number FROM letters WHERE book_id = ? AND year = ? AND doc_number LIKE '%,%'", [$bk['id'], $year]) as $r) {
+          $tail = substr((string)$r['doc_number'], (int)strrpos((string)$r['doc_number'], '/') + 1);
+          foreach (preg_split('/[\s,]+/', $tail, -1, PREG_SPLIT_NO_EMPTY) as $x) if (ctype_digit($x)) $reserved[(int)$x] = true;
+        }
+        $usedNo = function ($v) use ($bk, $year, &$reserved) {
+          return isset($reserved[$v]) || (int)q_val('SELECT COUNT(*) FROM letters WHERE book_id = ? AND year = ? AND doc_no = ?', [$bk['id'], $year, $v]) > 0;
+        };
+        $takenMsg = function ($list) use ($bk, $year) {
+          return 'เลขที่ ' . implode(', ', array_map(function ($v) use ($bk) { return $bk['prefix'] . '/' . $v; }, $list)) . " ถูกใช้ไปแล้วในปี $year (รวมรายการที่ยกเลิก) กรุณาแก้เลขที่หนังสือ";
+        };
+        // the number(s) after "/" typed (or accepted) by the officer on the issue page — same rules as public.issue_letters
         $want = $a['p_doc_no'] ?? null;
-        if ($want !== null && $want !== '') {
+        $mode = 'run'; $nums = [];
+        $list = trim((string)($a['p_doc_nos'] ?? ''), " ,\t");
+        if ($list !== '') {
+          if (!preg_match('/^\d+([\s,]+\d+)*$/', $list)) throw new ApiError('เลขที่หนังสือใส่ได้เฉพาะตัวเลข ถ้ามีหลายเลขให้คั่นด้วย , (เช่น 19267,19654)');
+          $nums = array_map('intval', preg_split('/[\s,]+/', $list));
+          foreach ($nums as $v) if ($v < 1) throw new ApiError('เลขที่หนังสือต้องเป็นเลขจำนวนเต็มตั้งแต่ 1 ขึ้นไป');
+          if (count(array_unique($nums)) !== count($nums)) throw new ApiError('เลขที่หนังสือซ้ำกันในช่องที่กรอก');
+          $k = count($nums); $n = count($cids);
+          if ($k === 1) $want = $nums[0];
+          elseif ($n === 1) $mode = 'multi';
+          elseif ($k === $n) $mode = 'each';
+          else throw new ApiError("กรอกเลขที่หนังสือ $k เลข แต่เลือกผู้รับ $n รายการ — กรอก 1 เลข (ระบบรันต่อให้) หรือกรอกให้ครบ 1 เลขต่อ 1 ผู้รับ");
+        }
+        if ($mode !== 'run') {
+          $taken = array_values(array_filter($nums, $usedNo)); sort($taken);
+          if ($taken) throw new ApiError($takenMsg($taken));
+          $want = null;
+        } elseif ($want !== null && $want !== '') {
           if (!preg_match('/^\d+$/', (string)$want) || (int)$want < 1) throw new ApiError('เลขที่หนังสือต้องเป็นเลขจำนวนเต็มตั้งแต่ 1 ขึ้นไป');
           $want = (int)$want;
-          $taken = q_all('SELECT doc_no FROM letters WHERE book_id = ? AND year = ? AND doc_no BETWEEN ? AND ? ORDER BY doc_no', [$bk['id'], $year, $want, $want + count($cids) - 1]);
-          if ($taken) throw new ApiError('เลขที่ ' . implode(', ', array_map(function ($r) use ($bk) { return $bk['prefix'] . '/' . $r['doc_no']; }, $taken)) . " ถูกใช้ไปแล้วในปี $year (รวมรายการที่ยกเลิก) กรุณาแก้เลขที่หนังสือ");
+          $taken = array_map(function ($r) { return (int)$r['doc_no']; }, q_all('SELECT doc_no FROM letters WHERE book_id = ? AND year = ? AND doc_no BETWEEN ? AND ? ORDER BY doc_no', [$bk['id'], $year, $want, $want + count($cids) - 1]));
+          foreach (array_keys($reserved) as $r) if ($r >= $want && $r <= $want + count($cids) - 1) $taken[] = $r;
+          $taken = array_values(array_unique($taken)); sort($taken);
+          if ($taken) throw new ApiError($takenMsg($taken));
           $next = $want;
-        }
+        } else $want = null;
         $cs = q_all('SELECT cu.*, pr.name AS province_name, t.name AS title_name FROM customers cu LEFT JOIN provinces pr ON pr.id = cu.province_id LEFT JOIN titles t ON t.id = cu.title_id WHERE cu.id IN (' . in_list($cids) . ')', $cids);
         $byId = []; foreach ($cs as $c) $byId[(int)$c['id']] = $c;
         $subject = trim((string)($a['p_subject'] ?? '')); $urg = (string)($a['p_urgency'] ?? 'ปกติ') ?: 'ปกติ'; $env = ($a['p_envelope'] ?? 'white') === 'brown' ? 'brown' : 'white';
-        $new = [];
+        $new = []; $i = -1;
         foreach ($cids as $cid) {
+          $i++;
           if (!isset($byId[$cid])) continue;
           $c = $byId[$cid];
+          if ($mode === 'multi') { $no = $nums[0]; $txt = implode(',', $nums); }
+          elseif ($mode === 'each') { $no = $nums[$i]; $txt = (string)$no; }
+          else {
+            if ($want === null) while (isset($reserved[$next])) $next++;
+            $no = $next; $txt = (string)$next; $next++;
+          }
           $name = trim(((int)$c['title_id'] > 0 && $c['title_name'] ? $c['title_name'] . ' ' : '') . $c['name']);
           q('INSERT INTO letters (book_id, year, doc_no, doc_number, customer_id, recipient_name, recipient_address, recipient_amphur, recipient_province, recipient_postcode, recipient_code, subject, urgency, envelope, created_by, created_by_name, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-            [$bk['id'], $year, $next, $bk['prefix'] . '/' . $next, $cid, $name, $c['address'], $c['amphur'], ($c['province_name'] === '-' ? null : $c['province_name']), $c['postcode'], $c['code'], $subject !== '' ? $subject : null, $urg, $env, me_id(), me_name(), now_utc()]);
+            [$bk['id'], $year, $no, $bk['prefix'] . '/' . $txt, $cid, $name, $c['address'], $c['amphur'], ($c['province_name'] === '-' ? null : $c['province_name']), $c['postcode'], $c['code'], $subject !== '' ? $subject : null, $urg, $env, me_id(), me_name(), now_utc()]);
           $new[] = (int)db()->lastInsertId();
-          $next++;
         }
         if (!$new) throw new ApiError('ไม่พบข้อมูลผู้รับที่เลือก');
         q('UPDATE books SET year = ?, next_no = ? WHERE id = ?', [$year, max($floor, $next), $bk['id']]);
