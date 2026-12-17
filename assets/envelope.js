@@ -142,6 +142,26 @@ export function resolveLayout(type, s = {}, saved = null) {
   return { version: 2, orientation, offset: p.offset, items: itemsFromBlocks(type, orientation, p, s) };
 }
 
+/**
+ * Scale the font size of every text item in one group ('ผู้ส่ง' / 'ผู้รับ') by k (1 = 100%).
+ * Lines in the group are stacked from the top one, so their gaps grow/shrink with the text
+ * and bigger letters do not run into the next line. Pictures keep their size and place.
+ */
+export function scaleGroupFont(layout, group, k) {
+  const out = JSON.parse(JSON.stringify(layout));
+  if (!k || k === 1) return out;
+  const keys = ITEM_DEFS.filter((d) => d.group === group && d.kind !== 'image').map((d) => d.key).filter((key) => out.items[key]);
+  const shown = keys.filter((key) => out.items[key].show !== false);
+  if (!shown.length) return out;
+  const y0 = Math.min(...shown.map((key) => Number(out.items[key].y) || 0));
+  for (const key of keys) {
+    const it = out.items[key];
+    if (it.size) it.size = Math.max(6, r05(it.size * k));
+    if (Number.isFinite(Number(it.y))) it.y = r05(y0 + (Number(it.y) - y0) * k);
+  }
+  return out;
+}
+
 /** "อำเภอเมืองอุดรธานี จังหวัดอุดรธานี" / "เขตจตุจักร กรุงเทพมหานคร" */
 export function areaLine(amphur, province) {
   const p = (province || '').trim();

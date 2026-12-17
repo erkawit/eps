@@ -511,6 +511,10 @@ details.tree > details.tree, details.tree > .table-wrap { margin-left: 22px; }
   repeating-linear-gradient(90deg, #6d7487 0 1px, transparent 1px 5mm) bottom / 100% 3.5mm no-repeat,
   repeating-linear-gradient(90deg, #6d7487 0 1px, transparent 1px 1mm) bottom / 100% 1.8mm no-repeat; margin-bottom: 2px; }
 .rsp-foot { background: #fff; border-top: 1px solid var(--line); padding: 8px 16px; display: flex; gap: 18px; align-items: center; flex-wrap: wrap; font-size: 14px; }
+.rsp-font { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 4px 10px; border: 1px solid var(--line); border-radius: 10px; background: #f6f8fc; }
+.rsp-fg { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
+.rsp-fg b { min-width: 44px; text-align: center; color: var(--navy); }
+.rsp-font .btn-sm { padding: 3px 8px; }
 .rsp-foot .tips { flex: 1; color: var(--muted); min-width: 280px; }
 
 /* ---------- หน้าต่างเลือกระบบงาน (เต็มจอ แบบระบบลิขิต) ---------- */
