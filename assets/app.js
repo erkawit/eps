@@ -4,7 +4,7 @@
 // =====================================================================
 import { api, IS_NEON, makeBackend } from './backend.js';
 import { CHEQUE, CHQ_ITEMS, chqItemDef, bahtText, money, renderCheque, resolveChequeLayout, defaultChequeLayout, chequePreset, CHEQUE_PRESETS, BANK_BG, chequePage, chequePageCss, SAMPLE_CHEQUE, CHQ_FONTS, chqFont, CHQ_SOURCES, chqSource, chqItemLabel, splitDateItem, FIELD_TYPES } from './cheque.js';
-import { normalizeScan, TRACK_RE, s10CheckOk } from './barcode.js';
+import { normalizeScan, normalizeRefs, TRACK_RE, s10CheckOk } from './barcode.js';
 import { ENVELOPES, ITEM_DEFS, itemDef, esc, renderEnvelope, fitEnvelopeText, pageCss, envSize, areaLine, SAMPLE_LETTER, resolveLayout, defaultLayout, permitText, postageText } from './envelope.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -3639,6 +3639,15 @@ async function previewDispatch(d, items, { title = 'ตัวอย่างใ�
 // ---------------------------------------------------------------------
 //  หน้ายิงบาร์โค้ด (รายการรอยืนยัน = ร่างของผู้ใช้แต่ละคน บันทึกในฐานข้อมูลทันที)
 // ---------------------------------------------------------------------
+/** ช่องทะเบียนผู้ส่ง: แปลงปุ่มที่พิมพ์ตอนแป้นเป็นภาษาไทย (comma = "ม") ให้เป็นเลข/จุลภาค โดยคงตำแหน่งเคอร์เซอร์ */
+function refsInput(e) {
+  const el = e.target; const v = el.value; const pos = el.selectionStart ?? v.length;
+  const nv = normalizeRefs(v);
+  if (nv === v) return;
+  const np = normalizeRefs(v.slice(0, pos)).length;
+  el.value = nv; try { el.setSelectionRange(np, np); } catch { /* ignore */ }
+}
+
 async function viewDispatch() {
   const editId = S.dspEditId; S.dspEditId = null;
   const D = { id: null, d: null, items: [], mode: 'draft', dirty: false, cust: null, service: null, refs: [] };
@@ -3676,7 +3685,7 @@ async function viewDispatch() {
         <label>เลขที่บริการ 13 หลัก (บาร์โค้ดบนสติ๊กเกอร์ไปรษณีย์<span id="d-svc-name"></span>)
           <input id="d-track" class="dsp-input" autocomplete="off" placeholder="เช่น RJ310847607TH" disabled></label>
         <div id="d-track-msg" class="dsp-msg"></div>
-        <label>ทะเบียนผู้ส่ง (เลขทะเบียนหนังสือ คั่นด้วย ,)
+        <label>ทะเบียนผู้ส่ง (เลขทะเบียนหนังสือ คั่นด้วย , หรือเว้นวรรค)
           <input id="d-refs" autocomplete="off" placeholder="เช่น 19663,19789" disabled></label>
         <div id="d-refs-sug" class="dsp-chips"></div>
         <div style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-primary" id="d-add" disabled>💾 บันทึกรายการ</button><button class="btn" id="d-reset">ล้างช่อง</button></div>
@@ -3776,7 +3785,7 @@ async function viewDispatch() {
   };
   const refList = () => $('#d-refs').value.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean);
   const paintChips = () => { const cur = new Set(refList()); $$('#d-refs-sug .chip').forEach((b) => b.classList.toggle('on', cur.has(b.dataset.ref))); };
-  $('#d-refs').addEventListener('input', paintChips);
+  $('#d-refs').addEventListener('input', (e) => { refsInput(e); paintChips(); });
   $('#d-refs-sug').addEventListener('click', (e) => {
     const b = e.target.closest('[data-ref]'); if (!b) return;
     const cur = refList(); const k = cur.indexOf(b.dataset.ref);
@@ -3886,14 +3895,15 @@ async function viewDispatch() {
           <label>รหัสไปรษณีย์<input id="de-pc" value="${esc(it.postcode || '')}"></label>
           <label>ประเภทบริการ<select id="de-svc">${Object.entries(SERVICE).map(([k, v]) => opt(k, v.label, it.service)).join('')}</select></label>
           <label>เลขที่บริการ (13 หลัก)<input id="de-no" value="${esc(it.tracking_no)}"></label>
-          <label>ทะเบียนผู้ส่ง<input id="de-refs" value="${esc(it.sender_refs || '')}"></label></div>`,
+          <label>ทะเบียนผู้ส่ง<input id="de-refs" autocomplete="off" placeholder="คั่นด้วย , หรือเว้นวรรค" value="${esc(it.sender_refs || '')}"></label></div>`,
+        didOpen: () => $('#de-refs').addEventListener('input', refsInput),
         showCancelButton: true, confirmButtonText: 'บันทึก', cancelButtonText: 'ยกเลิก', reverseButtons: true,
         preConfirm: () => {
           const no = normalizeScan($('#de-no').value);
           if (!val('de-name')) return Swal.showValidationMessage('กรุณากรอกผู้รับ');
           if (!TRACK_RE.test(no)) return Swal.showValidationMessage('เลขที่บริการต้องมี 13 หลัก เช่น RJ310847607TH');
           if (D.items.some((x, k) => k !== n && x.tracking_no === no)) return Swal.showValidationMessage('เลขที่บริการนี้มีในรายการแล้ว');
-          return { recipient_name: val('de-name'), postcode: val('de-pc') || null, service: $('#de-svc').value, tracking_no: no, sender_refs: val('de-refs').split(/[,\s]+/).filter(Boolean).join(',') || null };
+          return { recipient_name: val('de-name'), postcode: val('de-pc') || null, service: $('#de-svc').value, tracking_no: no, sender_refs: normalizeRefs(val('de-refs')).split(',').filter(Boolean).join(',') || null };
         },
       });
       if (!r.isConfirmed) return;
