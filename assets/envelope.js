@@ -143,21 +143,20 @@ export function resolveLayout(type, s = {}, saved = null) {
 }
 
 /**
- * Scale the font size of every text item in one group ('ผู้ส่ง' / 'ผู้รับ') by k (1 = 100%).
- * Lines in the group are stacked from the top one, so their gaps grow/shrink with the text
- * and bigger letters do not run into the next line. Pictures keep their size and place.
+ * Set one item's font size (pt). Lines below it in the same group that sit in the same
+ * column move by the change in line height, so a bigger line does not run into the next one.
  */
-export function scaleGroupFont(layout, group, k) {
+export function setItemSize(layout, key, size) {
   const out = JSON.parse(JSON.stringify(layout));
-  if (!k || k === 1) return out;
-  const keys = ITEM_DEFS.filter((d) => d.group === group && d.kind !== 'image').map((d) => d.key).filter((key) => out.items[key]);
-  const shown = keys.filter((key) => out.items[key].show !== false);
-  if (!shown.length) return out;
-  const y0 = Math.min(...shown.map((key) => Number(out.items[key].y) || 0));
-  for (const key of keys) {
-    const it = out.items[key];
-    if (it.size) it.size = Math.max(6, r05(it.size * k));
-    if (Number.isFinite(Number(it.y))) it.y = r05(y0 + (Number(it.y) - y0) * k);
+  const it = out.items[key]; if (!it || !it.size) return out;
+  const old = Number(it.size); size = Math.max(6, r05(Number(size)));
+  if (size === old) return out;
+  it.size = size;
+  const group = itemDef(key).group; const dy = lh(size) - lh(old); const y = Number(it.y) || 0;
+  if (group === 'ข้อความเพิ่มเติม') return out;
+  for (const [k, o] of Object.entries(out.items)) {
+    if (k === key || itemDef(k).group !== group || itemDef(k).kind === 'image' || o.show === false) continue;
+    if ((Number(o.y) || 0) > y + 0.01 && Math.abs((Number(o.x) || 0) - (Number(it.x) || 0)) < 30) o.y = Math.round(((Number(o.y) || 0) + dy) * 100) / 100;
   }
   return out;
 }

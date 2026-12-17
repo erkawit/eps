@@ -5,7 +5,7 @@
 import { api, IS_NEON, makeBackend } from './backend.js';
 import { CHEQUE, CHQ_ITEMS, chqItemDef, bahtText, money, renderCheque, resolveChequeLayout, defaultChequeLayout, chequePreset, CHEQUE_PRESETS, BANK_BG, chequePage, chequePageCss, SAMPLE_CHEQUE, CHQ_FONTS, chqFont, CHQ_SOURCES, chqSource, chqItemLabel, splitDateItem, FIELD_TYPES } from './cheque.js';
 import { normalizeScan, normalizeRefs, TRACK_RE, s10CheckOk } from './barcode.js';
-import { ENVELOPES, ITEM_DEFS, itemDef, esc, renderEnvelope, fitEnvelopeText, pageCss, envSize, areaLine, SAMPLE_LETTER, resolveLayout, defaultLayout, permitText, postageText, scaleGroupFont } from './envelope.js';
+import { ENVELOPES, ITEM_DEFS, itemDef, esc, renderEnvelope, fitEnvelopeText, pageCss, envSize, areaLine, SAMPLE_LETTER, resolveLayout, defaultLayout, permitText, postageText, setItemSize } from './envelope.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -492,7 +492,7 @@ async function viewIssue() {
         <div class="docno-row">
           <label for="opt-docno">เลขที่หนังสือ</label>
           <span class="docno-prefix" id="docno-prefix"></span>
-          <input id="opt-docno" type="number" min="1" step="1" inputmode="numeric" autocomplete="off" title="ระบบรันเลขให้อัตโนมัติ แก้ไขได้ถ้าเลขไม่ตรงกับทะเบียนจริง">
+          <input id="opt-docno" autocomplete="off" placeholder="เช่น 19267 หรือ 19267,19654" title="ระบบรันเลขให้อัตโนมัติ แก้ไขได้ถ้าเลขไม่ตรงกับทะเบียนจริง · หลายเลขให้คั่นด้วย , (ผู้รับ 1 รายการ = หลายเลขในซองเดียว, หลายผู้รับ = 1 เลขต่อ 1 ผู้รับตามลำดับ)">
           <button class="btn btn-sm btn-ghost hidden" id="docno-auto" type="button" title="กลับไปใช้เลขที่ระบบรันให้">↺ ใช้เลขอัตโนมัติ</button>
         </div>
         <div id="next-no"></div>
@@ -548,7 +548,7 @@ async function viewIssue() {
   $('#opt-subject').addEventListener('input', (e) => { S.issue.subject = e.target.value; });
   $('#opt-urgency').addEventListener('change', (e) => { S.issue.urgency = e.target.value; });
   $('#opt-book').addEventListener('change', async (e) => { S.issue.book_id = Number(e.target.value); S.issue.doc_no = null; await loadAutoNo(); renderBasket(); });
-  $('#opt-docno').addEventListener('input', (e) => { S.issue.doc_no = e.target.value === '' ? '' : Number(e.target.value); renderBasket(); });
+  $('#opt-docno').addEventListener('input', (e) => { refsInput(e); S.issue.doc_no = e.target.value; renderBasket(); });
   $('#docno-auto').addEventListener('click', () => { S.issue.doc_no = null; renderBasket(); });
   $('#permit-edit').addEventListener('click', async () => { if (await permitForm()) renderPermit(); });
   renderPermit();
@@ -584,9 +584,26 @@ async function loadAutoNo() {
 }
 
 /** The number after "/" for the first letter: what the officer typed, else the running number. */
-function issueStartNo(n) {
+/** Numbers typed in the เลขที่หนังสือ box: null = the running number; [] = invalid. */
+function issueNums() {
   const d = S.issue.doc_no;
-  return d === null || d === undefined ? n.no : d;
+  if (d === null || d === undefined) return null;
+  const parts = String(d).split(',').map((x) => x.trim()).filter(Boolean);
+  if (!parts.length || parts.some((x) => !/^\d+$/.test(x))) return [];
+  const nums = parts.map(Number);
+  return nums.some((v) => v < 1) || new Set(nums).size !== nums.length ? [] : nums;
+}
+function issueStartNo(n) {
+  const nums = issueNums();
+  return nums === null ? n.no : nums.length === 1 ? nums[0] : nums.length ? nums[0] : NaN;
+}
+/** How the typed numbers are used: run (consecutive from start) | multi (all in one envelope) | each (1 per recipient) | bad */
+function issueMode() {
+  const nums = issueNums();
+  if (nums === null || nums.length === 1) return 'run';
+  if (!nums.length) return 'bad';
+  if (S.basket.length <= 1) return 'multi';
+  return nums.length === S.basket.length ? 'each' : 'bad';
 }
 
 function renderPermit() {
@@ -649,12 +666,17 @@ function renderBasket() {
   if (b && (S.issue.doc_no === null || S.issue.doc_no === undefined) && document.activeElement !== inp) inp.value = n.no;
   if (!b) inp.value = '';
   const start = b ? issueStartNo(n) : null;
-  const valid = Number.isInteger(start) && start >= 1;
-  const edited = b && S.issue.doc_no !== null && S.issue.doc_no !== undefined && start !== n.no;
+  const mode = issueMode(); const nums = issueNums() || [];
+  const valid = Number.isInteger(start) && start >= 1 && mode !== 'bad';
+  const edited = b && S.issue.doc_no !== null && S.issue.doc_no !== undefined && (start !== n.no || mode !== 'run');
   inp.classList.toggle('edited', !!edited);
   $('#docno-auto').classList.toggle('hidden', !edited);
   $('#next-no').innerHTML = !b ? 'ยังไม่มีเล่มทะเบียน — ให้ผู้ดูแลระบบเพิ่มที่เมนู "เล่มทะเบียนเลขหนังสือ"'
-    : !valid ? '<span class="text-danger">กรุณากรอกเลขที่หนังสือเป็นตัวเลขตั้งแต่ 1 ขึ้นไป</span>'
+    : !valid ? `<span class="text-danger">${nums.length > 1 && S.basket.length > 1
+      ? `กรอก ${nums.length} เลข แต่เลือกผู้รับ ${S.basket.length} รายการ — กรอก 1 เลข (ระบบรันต่อให้) หรือ 1 เลขต่อ 1 ผู้รับ`
+      : 'กรุณากรอกเลขที่หนังสือเป็นตัวเลขตั้งแต่ 1 ขึ้นไป หลายเลขให้คั่นด้วย , และห้ามซ้ำกัน'}</span>`
+      : mode === 'multi' ? `เลขที่จะได้รับ: <b>${esc(b.prefix)}/${nums.join(',')}</b> <span class="muted">(${nums.length} เลขในซองเดียว · ปี ${n.year})</span>`
+      : mode === 'each' ? `เลขที่จะได้รับ (ตามลำดับผู้รับ): ${nums.map((v) => `<b>${esc(b.prefix)}/${v}</b>`).join(', ')} <span class="muted">(ปี ${n.year})</span>`
       : (S.basket.length > 1 ? `เลขที่จะได้รับ: <b>${esc(b.prefix)}/${start}</b> ถึง <b>${esc(b.prefix)}/${start + S.basket.length - 1}</b>`
         : `เลขที่จะได้รับ: <b>${esc(b.prefix)}/${start}</b>`)
         + ` <span class="muted">(ปี ${n.year}${edited ? ` · เลขรันอัตโนมัติคือ ${n.no}` : ' · เลขรันอัตโนมัติ แก้ไขได้'})</span>`;
@@ -668,9 +690,13 @@ async function doIssue() {
   const env = ENVELOPES[S.issue.envelope];
   const n = nextNumberOf(b);
   const start = issueStartNo(n), end = start + S.basket.length - 1;
-  if (!Number.isInteger(start) || start < 1) return fail('กรุณากรอกเลขที่หนังสือเป็นตัวเลขตั้งแต่ 1 ขึ้นไป');
-  const manual = start !== n.no; // the officer changed the running number
-  if (manual) {
+  const mode = issueMode(); const nums = issueNums() || [];
+  if (!Number.isInteger(start) || start < 1 || mode === 'bad') return fail('กรุณาตรวจเลขที่หนังสือ');
+  const manual = start !== n.no || mode !== 'run'; // the officer changed the running number
+  const shown = mode === 'multi' ? `<b>${esc(b.prefix)}/${nums.join(',')}</b> (${nums.length} เลขในซองเดียว)`
+    : mode === 'each' ? nums.map((v) => `<b>${esc(b.prefix)}/${v}</b>`).join(', ')
+      : `<b>${esc(b.prefix)}/${start}</b>${end > start ? ` ถึง <b>${esc(b.prefix)}/${end}</b>` : ''}`;
+  if (manual && mode === 'run') {
     // tell the officer before asking to confirm (the server checks again when issuing)
     try {
       const used = await must(S.sb.from('letters').select('doc_number,doc_no,status,recipient_name').eq('book_id', b.id).eq('year', n.year).gte('doc_no', start).lte('doc_no', end).order('doc_no'));
@@ -682,7 +708,7 @@ async function doIssue() {
     } catch { /* the server still refuses duplicates */ }
   }
   const okGo = await ask(`ยืนยันออกเลข ${S.basket.length} รายการ?`,
-    `เลขที่: <b>${esc(b.prefix)}/${start}</b>${end > start ? ` ถึง <b>${esc(b.prefix)}/${end}</b>` : ''}${manual ? ' <span class="muted">(กรอกเอง)</span>' : ''}<br>เล่มทะเบียน: <b>${esc(b.name)}</b><br>ชั้นความเร็ว: <b>${esc(S.issue.urgency)}</b><br>ซอง: <b>${env.label} ${env.size}</b>`,
+    `เลขที่: ${shown}${manual ? ' <span class="muted">(กรอกเอง)</span>' : ''}<br>เล่มทะเบียน: <b>${esc(b.name)}</b><br>ชั้นความเร็ว: <b>${esc(S.issue.urgency)}</b><br>ซอง: <b>${env.label} ${env.size}</b>`,
     { confirmButtonText: 'ออกเลข' });
   if (!okGo) return;
   try {
@@ -691,7 +717,8 @@ async function doIssue() {
       p_book_id: b.id, p_customer_ids: S.basket.map((c) => c.id),
       p_subject: S.issue.subject || null, p_urgency: S.issue.urgency, p_envelope: S.issue.envelope,
     };
-    if (manual) args.p_doc_no = start;
+    if (mode !== 'run') args.p_doc_nos = nums.join(',');
+    else if (manual) args.p_doc_no = start;
     const rows = await must(S.sb.rpc('issue_letters', args));
     S.basket = []; S.issue.subject = ''; S.issue.doc_no = null;
     await reloadBooks();
@@ -706,7 +733,8 @@ async function doIssue() {
     else if (r.isDenied) location.hash = 'register';
     else route();
   } catch (e) {
-    fail(e);
+    if (/p_doc_nos|issue_letters.*does not exist/i.test(e?.message || '')) fail('ฐานข้อมูลยังไม่รองรับการกรอกหลายเลข — ให้ผู้ดูแลระบบรันไฟล์ neon/01_schema.sql ใน Neon SQL Editor อีกครั้ง');
+    else fail(e);
     try { await reloadBooks(); await loadAutoNo(); renderBasket(); } catch { /* keep the page as it is */ }
   }
 }
@@ -996,11 +1024,9 @@ async function printLetters(rows, type, settings = S.settings, { markPrinted = t
 /** Full-screen preview at REAL size (100% = actual millimetres). Resolves the layout to print with, or false. */
 function realSizePreview(rows, type, settings, L0) {
   return new Promise((resolve) => {
-    const F = { 'ผู้ส่ง': 1, 'ผู้รับ': 1 };
-    let L = L0;
-    const scaled = () => Object.entries(F).reduce((lay, [g, k]) => scaleGroupFont(lay, g, k), L0);
-    const changed = () => Object.values(F).some((k) => k !== 1);
-    const pct = (k) => `${Math.round(k * 100)}%`;
+    let L = clone(L0); // starts from the user's saved layout (preset); every change is per item
+    const sizedKeys = () => Object.keys(L.items).filter((k) => L.items[k].show !== false && L.items[k].size && itemDef(k).kind !== 'image' && itemDef(k).kind !== 'line');
+    const changed = () => JSON.stringify(L) !== JSON.stringify(L0);
     const env = ENVELOPES[type];
     const { w, h } = envSize(type, L);
     const inch = (mm) => (mm / 25.4).toFixed(2).replace(/\.?0+$/, '');
@@ -1013,14 +1039,21 @@ function realSizePreview(rows, type, settings, L0) {
         <span class="badge b-${type}">${env.label}</span>
         <b>${w.toFixed(1)} × ${h.toFixed(1)} มม.</b><span class="muted">(${inch(w)}" × ${inch(h)}"${type === 'brown' ? ` · ${L.orientation === 'portrait' ? 'แนวตั้ง' : 'แนวนอน'}` : ''})</span>
         <span class="spacer"></span>
-        <div class="rsp-font" title="ขยาย/ย่อตัวอักษรบนซอง มีผลกับการพิมพ์ครั้งนี้ ถ้าต้องการใช้ทุกครั้งให้กด บันทึกเป็นค่าของฉัน"><b>ขนาดตัวอักษร</b>
-          ${Object.keys(F).map((g) => `<span class="rsp-fg">${g}<button type="button" class="btn btn-sm" data-f="${g}" data-d="-1" title="ย่อตัวอักษร${g}">A−</button><b data-fv="${g}">100%</b><button type="button" class="btn btn-sm" data-f="${g}" data-d="1" title="ขยายตัวอักษร${g}">A+</button></span>`).join('')}
-          <button type="button" class="btn btn-sm" data-x="fsave" disabled title="ใช้ขนาดนี้กับการพิมพ์ซองของคุณทุกครั้ง">💾 บันทึกเป็นค่าของฉัน</button></div>
+        <button type="button" class="btn" data-x="side" title="ปรับขนาดตัวอักษรแยกแต่ละรายการ">🔠 ขนาดตัวอักษร</button>
         <div class="seg"><label><input type="radio" name="rsp-z" value="1" checked><span>ขนาดจริง 100%</span></label><label><input type="radio" name="rsp-z" value="fit"><span>พอดีหน้าจอ</span></label></div>
         <button class="btn" data-x="cancel">ยกเลิก</button>
         <button class="btn btn-primary" data-x="print">🖨️ พิมพ์ ${rows.length} ซอง</button>
       </div>
-      <div class="rsp-body"></div>
+      <div class="rsp-main"><div class="rsp-body"></div>
+        <aside class="rsp-side">
+          <div class="rsp-side-head"><b>ขนาดตัวอักษร (pt)</b><span class="muted">เริ่มจากค่าที่บันทึกไว้ ปรับแยกได้ทีละรายการ</span></div>
+          <div class="rsp-side-list"></div>
+          <div class="rsp-side-foot">
+            <button type="button" class="btn btn-sm" data-x="frevert" disabled>↺ กลับเป็นค่าที่บันทึกไว้</button>
+            <button type="button" class="btn btn-sm btn-primary" data-x="fsave" disabled title="ใช้ขนาดนี้กับการพิมพ์ซองของคุณทุกครั้ง">💾 บันทึกเป็นค่าของฉัน</button>
+            <div class="muted" style="font-size:12.5px">ถ้าไม่กดบันทึก ขนาดที่ปรับจะใช้กับการพิมพ์ครั้งนี้เท่านั้น</div>
+          </div>
+        </aside></div>
       <div class="rsp-foot">
         <div class="tips">ก่อนกดพิมพ์ในหน้าต่างของเบราว์เซอร์: เลือก<b>เครื่องพิมพ์จริง</b> (ไม่ใช่ PDF) · ขนาดกระดาษ <b>${inch(w)} × ${inch(h)} นิ้ว</b> · ขอบกระดาษ <b>ไม่มี (None)</b> · มาตราส่วน <b>100%</b> · ปิด <b>หัวกระดาษและท้ายกระดาษ</b></div>
         <a href="#" data-x="guide">วิธีพิมพ์ตรงไปที่เครื่องพิมพ์ทันที (ไม่ต้องผ่านหน้าต่างพิมพ์)</a>
@@ -1041,16 +1074,34 @@ function realSizePreview(rows, type, settings, L0) {
       $$('.rsp-wrap', body).forEach((p) => { p.style.zoom = k; });
     };
     paint();
-    const fsave = $('[data-x="fsave"]', el);
-    const setFont = (g, d) => {
-      F[g] = Math.min(1.6, Math.max(0.7, Math.round((F[g] + d * 0.05) * 100) / 100));
-      $(`[data-fv="${g}"]`, el).textContent = pct(F[g]);
-      L = scaled(); paint();
-      fsave.disabled = !changed(); fsave.textContent = '💾 บันทึกเป็นค่าของฉัน';
+    const fsave = $('[data-x="fsave"]', el); const frev = $('[data-x="frevert"]', el);
+    const side = $('.rsp-side', el); const list = $('.rsp-side-list', el);
+    try { if (localStorage.getItem('envelope.print.sizePanel') === '1') side.classList.add('open'); } catch { /* ignore */ }
+    const fmtPt = (v) => String(Math.round(v * 2) / 2);
+    const paintList = () => {
+      const keys = sizedKeys(); let last = '';
+      list.innerHTML = keys.map((k) => {
+        const d = itemDef(k); const it = L.items[k]; const base = L0.items[k]?.size;
+        const head = d.group !== last ? `<div class="rsp-sg"><b>${esc(d.group)}</b><span><button type="button" class="btn btn-sm" data-g="${esc(d.group)}" data-d="-0.5" title="ย่อทุกรายการในกลุ่มนี้ 0.5 pt">A−</button><button type="button" class="btn btn-sm" data-g="${esc(d.group)}" data-d="0.5" title="ขยายทุกรายการในกลุ่มนี้ 0.5 pt">A+</button></span></div>` : '';
+        last = d.group;
+        return `${head}<div class="rsp-si${base !== it.size ? ' changed' : ''}" data-k="${k}"><span class="nm" title="${esc(itemLabel(k, it))}">${esc(itemLabel(k, it))}</span>
+          <button type="button" class="btn btn-sm" data-k2="${k}" data-d="-0.5">−</button><input type="number" step="0.5" min="6" max="72" value="${fmtPt(it.size)}" data-k3="${k}"><button type="button" class="btn btn-sm" data-k2="${k}" data-d="0.5">+</button></div>`;
+      }).join('') || '<div class="muted">ไม่มีรายการ</div>';
     };
+    const refresh = () => { paint(); const ch = changed(); fsave.disabled = !ch; frev.disabled = !ch; if (ch) fsave.textContent = '💾 บันทึกเป็นค่าของฉัน'; };
+    const setSize = (k, v, repaintList = true) => {
+      v = Math.min(72, Math.max(6, Math.round(Number(v) * 2) / 2)); if (!Number.isFinite(v)) return;
+      L = setItemSize(L, k, v);
+      if (repaintList) paintList(); else $(`.rsp-si[data-k="${k}"]`, el)?.classList.toggle('changed', L0.items[k]?.size !== L.items[k].size);
+      refresh();
+    };
+    paintList();
+    list.addEventListener('change', (e) => { const k = e.target.dataset.k3; if (k) setSize(k, e.target.value); });
+    list.addEventListener('input', (e) => { const k = e.target.dataset.k3; if (k && e.target.value !== '' && Number(e.target.value) >= 6) setSize(k, e.target.value, false); });
     const saveFont = async () => {
       fsave.disabled = true;
-      const note = `ปรับขนาดตัวอักษรตอนพิมพ์ (${Object.entries(F).map(([g, k]) => `${g} ${pct(k)}`).join(' · ')})`;
+      const diff = sizedKeys().filter((k) => L0.items[k]?.size !== L.items[k].size).map((k) => `${itemLabel(k, L.items[k])} ${fmtPt(L0.items[k]?.size)}→${fmtPt(L.items[k].size)}`);
+      const note = `ปรับขนาดตัวอักษรตอนพิมพ์: ${diff.join(', ')}`.slice(0, 300);
       let row;
       try {
         row = await must(S.sb.from('envelope_layouts').insert({
@@ -1059,7 +1110,7 @@ function realSizePreview(rows, type, settings, L0) {
       } catch (e) { fsave.disabled = false; throw e; }
       S.layouts[type] = row;
       if (S.lay && !S.lay.dirty?.[type]) S.lay.draft[type] = null; // the layout page shows the new version
-      L0 = L; for (const g of Object.keys(F)) { F[g] = 1; $(`[data-fv="${g}"]`, el).textContent = '100%'; }
+      L0 = clone(L); paintList(); frev.disabled = true;
       fsave.textContent = '✓ บันทึกแล้ว';
     };
     el.addEventListener('change', (e) => {
@@ -1070,9 +1121,17 @@ function realSizePreview(rows, type, settings, L0) {
     const onKey = (e) => { if (e.key === 'Escape') close(false); };
     document.addEventListener('keydown', onKey);
     el.addEventListener('click', (e) => {
-      const fb = e.target.closest('[data-f]');
-      if (fb) return setFont(fb.dataset.f, Number(fb.dataset.d));
+      const ib = e.target.closest('[data-k2]');
+      if (ib) return setSize(ib.dataset.k2, L.items[ib.dataset.k2].size + Number(ib.dataset.d));
+      const gb = e.target.closest('[data-g]');
+      if (gb) {
+        const keys = sizedKeys().filter((k) => itemDef(k).group === gb.dataset.g).sort((a, b2) => (L.items[a].y || 0) - (L.items[b2].y || 0));
+        for (const k of keys) L = setItemSize(L, k, Math.min(72, Math.max(6, L.items[k].size + Number(gb.dataset.d))));
+        paintList(); return refresh();
+      }
       const x = e.target.closest('[data-x]')?.dataset.x;
+      if (x === 'side') { side.classList.toggle('open'); try { localStorage.setItem('envelope.print.sizePanel', side.classList.contains('open') ? '1' : '0'); } catch { /* ignore */ } const z = $('input[name="rsp-z"]:checked', el)?.value; if (z === 'fit') zoom(z); }
+      if (x === 'frevert') { L = clone(L0); paintList(); refresh(); }
       if (x === 'cancel') close(false);
       if (x === 'print') close(L);
       if (x === 'fsave') saveFont().catch(fail);
