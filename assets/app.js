@@ -5,7 +5,7 @@
 import { api, IS_NEON, makeBackend } from './backend.js';
 import { CHEQUE, CHQ_ITEMS, chqItemDef, bahtText, money, renderCheque, resolveChequeLayout, defaultChequeLayout, chequePreset, CHEQUE_PRESETS, BANK_BG, chequePage, chequePageCss, SAMPLE_CHEQUE, CHQ_FONTS, chqFont, CHQ_SOURCES, chqSource, chqItemLabel, splitDateItem, FIELD_TYPES } from './cheque.js';
 import { normalizeScan, normalizeRefs, TRACK_RE, s10CheckOk } from './barcode.js';
-import { ENVELOPES, ITEM_DEFS, itemDef, esc, renderEnvelope, fitEnvelopeText, pageCss, envSize, areaLine, SAMPLE_LETTER, resolveLayout, defaultLayout, permitText, postageText } from './envelope.js';
+import { ENVELOPES, ITEM_DEFS, itemDef, esc, renderEnvelope, fitEnvelopeText, pageCss, envSize, areaLine, SAMPLE_LETTER, resolveLayout, defaultLayout, permitText, postageText, scaleGroupFont } from './envelope.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -975,10 +975,11 @@ async function printDocument(bodyHtml, pageRule, extraCss = '') {
 async function printLetters(rows, type, settings = S.settings, { markPrinted = true, layout = null, preview = true } = {}) {
   rows = (rows || []).filter((r) => r.status !== 'cancelled');
   if (!rows.length) return warn('ไม่มีรายการที่พิมพ์ได้');
-  const L = layout || myLayout(type, settings);
+  let L = layout || myLayout(type, settings);
   if (preview && !skipPreview()) {
     const go = await realSizePreview(rows, type, settings, L);
     if (!go) return;
+    L = go; // may carry font-size changes made in the preview
   }
   await printDocument(rows.map((r) => renderEnvelope(r, settings, type, L)).join(''), pageCss(type, L));
   if (!markPrinted) return;
@@ -992,9 +993,14 @@ async function printLetters(rows, type, settings = S.settings, { markPrinted = t
   try { await must(S.sb.rpc('mark_printed', { p_ids: rows.map((r) => r.id), p_envelope: type })); ok(`บันทึกการพิมพ์ ${rows.length} ซองแล้ว`); } catch (e) { fail(e); }
 }
 
-/** Full-screen preview at REAL size (100% = actual millimetres). Resolves true = print. */
-function realSizePreview(rows, type, settings, L) {
+/** Full-screen preview at REAL size (100% = actual millimetres). Resolves the layout to print with, or false. */
+function realSizePreview(rows, type, settings, L0) {
   return new Promise((resolve) => {
+    const F = { 'ผู้ส่ง': 1, 'ผู้รับ': 1 };
+    let L = L0;
+    const scaled = () => Object.entries(F).reduce((lay, [g, k]) => scaleGroupFont(lay, g, k), L0);
+    const changed = () => Object.values(F).some((k) => k !== 1);
+    const pct = (k) => `${Math.round(k * 100)}%`;
     const env = ENVELOPES[type];
     const { w, h } = envSize(type, L);
     const inch = (mm) => (mm / 25.4).toFixed(2).replace(/\.?0+$/, '');
@@ -1007,6 +1013,9 @@ function realSizePreview(rows, type, settings, L) {
         <span class="badge b-${type}">${env.label}</span>
         <b>${w.toFixed(1)} × ${h.toFixed(1)} มม.</b><span class="muted">(${inch(w)}" × ${inch(h)}"${type === 'brown' ? ` · ${L.orientation === 'portrait' ? 'แนวตั้ง' : 'แนวนอน'}` : ''})</span>
         <span class="spacer"></span>
+        <div class="rsp-font" title="ขยาย/ย่อตัวอักษรบนซอง มีผลกับการพิมพ์ครั้งนี้ ถ้าต้องการใช้ทุกครั้งให้กด บันทึกเป็นค่าของฉัน"><b>ขนาดตัวอักษร</b>
+          ${Object.keys(F).map((g) => `<span class="rsp-fg">${g}<button type="button" class="btn btn-sm" data-f="${g}" data-d="-1" title="ย่อตัวอักษร${g}">A−</button><b data-fv="${g}">100%</b><button type="button" class="btn btn-sm" data-f="${g}" data-d="1" title="ขยายตัวอักษร${g}">A+</button></span>`).join('')}
+          <button type="button" class="btn btn-sm" data-x="fsave" disabled title="ใช้ขนาดนี้กับการพิมพ์ซองของคุณทุกครั้ง">💾 บันทึกเป็นค่าของฉัน</button></div>
         <div class="seg"><label><input type="radio" name="rsp-z" value="1" checked><span>ขนาดจริง 100%</span></label><label><input type="radio" name="rsp-z" value="fit"><span>พอดีหน้าจอ</span></label></div>
         <button class="btn" data-x="cancel">ยกเลิก</button>
         <button class="btn btn-primary" data-x="print">🖨️ พิมพ์ ${rows.length} ซอง</button>
@@ -1018,16 +1027,40 @@ function realSizePreview(rows, type, settings, L) {
         <label style="display:flex;gap:6px;align-items:center;color:var(--text);margin:0"><input type="checkbox" data-x="skip"> ครั้งต่อไปพิมพ์ทันที ไม่ต้องแสดงตัวอย่าง</label>
       </div>`;
     const body = $('.rsp-body', el);
-    body.innerHTML = rows.slice(0, MAX).map((r, i) => `
+    const paint = () => { body.innerHTML = rows.slice(0, MAX).map((r, i) => `
       <div class="rsp-wrap"><div class="rsp-cap"><span>ซองที่ ${i + 1} / ${rows.length}</span><span>${esc(r.doc_number || '')} · ${esc(r.recipient_name || '')}</span></div>
         <div class="rsp-page" style="width:${w}mm"><div class="rsp-ruler"></div>${renderEnvelope(r, settings, type, L)}
           <div class="rsp-dim-w">${w.toFixed(1)} มม. (${inch(w)}")</div><div class="rsp-dim-h">${h.toFixed(1)} มม.</div></div></div>`).join('')
       + (rows.length > MAX ? `<div class="rsp-cap">… และอีก ${rows.length - MAX} ซอง (พิมพ์ครบทุกซอง)</div>` : '');
+      document.fonts.ready.then(() => fitEnvelopeText(body));
+      const z = $('input[name="rsp-z"]:checked', el)?.value; if (z === 'fit') zoom(z);
+    };
     document.body.appendChild(el);
-    document.fonts.ready.then(() => fitEnvelopeText(body));
     const zoom = (z) => {
       const k = z === 'fit' ? Math.min(1, (body.clientWidth - 90) / (w * 3.7795), (body.clientHeight - 90) / ((h + 9) * 3.7795)) : 1;
       $$('.rsp-wrap', body).forEach((p) => { p.style.zoom = k; });
+    };
+    paint();
+    const fsave = $('[data-x="fsave"]', el);
+    const setFont = (g, d) => {
+      F[g] = Math.min(1.6, Math.max(0.7, Math.round((F[g] + d * 0.05) * 100) / 100));
+      $(`[data-fv="${g}"]`, el).textContent = pct(F[g]);
+      L = scaled(); paint();
+      fsave.disabled = !changed(); fsave.textContent = '💾 บันทึกเป็นค่าของฉัน';
+    };
+    const saveFont = async () => {
+      fsave.disabled = true;
+      const note = `ปรับขนาดตัวอักษรตอนพิมพ์ (${Object.entries(F).map(([g, k]) => `${g} ${pct(k)}`).join(' · ')})`;
+      let row;
+      try {
+        row = await must(S.sb.from('envelope_layouts').insert({
+          user_id: S.profile.id, user_name: S.profile.full_name || S.profile.email, envelope: type, layout: L, note,
+        }).select().single());
+      } catch (e) { fsave.disabled = false; throw e; }
+      S.layouts[type] = row;
+      if (S.lay && !S.lay.dirty?.[type]) S.lay.draft[type] = null; // the layout page shows the new version
+      L0 = L; for (const g of Object.keys(F)) { F[g] = 1; $(`[data-fv="${g}"]`, el).textContent = '100%'; }
+      fsave.textContent = '✓ บันทึกแล้ว';
     };
     el.addEventListener('change', (e) => {
       if (e.target.name === 'rsp-z') zoom(e.target.value);
@@ -1037,9 +1070,12 @@ function realSizePreview(rows, type, settings, L) {
     const onKey = (e) => { if (e.key === 'Escape') close(false); };
     document.addEventListener('keydown', onKey);
     el.addEventListener('click', (e) => {
+      const fb = e.target.closest('[data-f]');
+      if (fb) return setFont(fb.dataset.f, Number(fb.dataset.d));
       const x = e.target.closest('[data-x]')?.dataset.x;
       if (x === 'cancel') close(false);
-      if (x === 'print') close(true);
+      if (x === 'print') close(L);
+      if (x === 'fsave') saveFont().catch(fail);
       if (x === 'guide') { e.preventDefault(); directPrintGuide(); }
     });
   });
@@ -1079,8 +1115,8 @@ const fitLater = (root) => document.fonts.ready.then(() => fitEnvelopeText(root)
 async function previewLetters(rows, type, after) {
   rows = rows.filter((r) => r.status !== 'cancelled');
   if (!rows.length) return warn('กรุณาเลือกรายการ');
-  const L = myLayout(type);
-  if (await realSizePreview(rows, type, S.settings, L)) { await printLetters(rows, type, S.settings, { layout: L, preview: false }); after?.(); }
+  const L = await realSizePreview(rows, type, S.settings, myLayout(type));
+  if (L) { await printLetters(rows, type, S.settings, { layout: L, preview: false }); after?.(); }
 }
 
 // =====================================================================
