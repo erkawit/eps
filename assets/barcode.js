@@ -93,6 +93,28 @@ export function normalizeScan(raw) {
   return s.replace(/\s+/g, '').toUpperCase();
 }
 
+// Thai keyboard (Kedmanee): the number row types ๅ / - ภ ถ ุ ึ ค ต จ and the comma key types ม
+const TH_DIGITS = { 'ๅ': '1', 'ภ': '4', 'ถ': '5', 'ุ': '6', 'ึ': '7', 'ค': '8', 'ต': '9', 'จ': '0' };
+const TH_SEPS = new Set(['ม', 'ใ', 'ฝ']); // , . / keys on the Thai layout
+
+/**
+ * ทะเบียนผู้ส่ง: list of letter numbers. Works with either keyboard language:
+ * Thai numerals / Thai number-row keys → digits; the comma key (ม), dot (ใ), space, ; → ','.
+ */
+export function normalizeRefs(raw) {
+  const s = String(raw ?? '');
+  const thai = /[ๅภถุึคตจมใฝ๐-๙]/.test(s); // in Thai mode "/" and "-" are the 2 and 3 keys
+  const out = [...s].map((c) => {
+    if (c >= '๐' && c <= '๙') return String(c.charCodeAt(0) - 0x0E50);
+    if (TH_DIGITS[c]) return TH_DIGITS[c];
+    if (thai && c === '/') return '2';
+    if (thai && c === '-') return '3';
+    if (TH_SEPS.has(c) || /[\s;，、]/.test(c)) return ',';
+    return c;
+  }).join('');
+  return out.replace(/,{2,}/g, ',').replace(/^,/, '');
+}
+
 /** Thai Post / UPU S10 item number: 2 letters + 8 digits + check digit + 2 letters (e.g. RJ310847607TH). */
 export const TRACK_RE = /^[A-Z]{2}\d{9}[A-Z]{2}$/;
 export function s10CheckOk(no) {
