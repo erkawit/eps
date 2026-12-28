@@ -12,6 +12,8 @@ const FNS = {
   save_dispatch:          { ret: 'rows', args: { p_id: 'bigint', p_action: 'text', p_data: 'jsonb', p_reason: 'text' } },
   mark_printed:           { ret: 'value', args: { p_ids: 'bigint[]', p_envelope: 'text' } },
   cancel_letter:          { ret: 'void', args: { p_id: 'bigint', p_reason: 'text' } },
+  restore_letter:         { ret: 'void', args: { p_id: 'bigint', p_name: 'text', p_address: 'text', p_amphur: 'text', p_province: 'text', p_postcode: 'text', p_subject: 'text', p_urgency: 'text', p_customer_id: 'bigint' } },
+  cancel_letter_final:    { ret: 'void', args: { p_id: 'bigint' } },
   update_letter:          { ret: 'void', args: { p_id: 'bigint', p_name: 'text', p_address: 'text', p_amphur: 'text', p_province: 'text', p_postcode: 'text', p_subject: 'text', p_urgency: 'text' } },
   print_report:           { ret: 'rows', args: { p_period: 'text', p_from: 'date', p_to: 'date' } },
   print_report_items:     { ret: 'rows', args: { p_from: 'date', p_to: 'date', p_envelope: 'text' } },

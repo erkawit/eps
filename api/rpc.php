@@ -128,9 +128,32 @@ function handle_rpc() {
     }
     case 'cancel_letter': {
       require_envelope();
-      $sql = "UPDATE letters SET status = 'cancelled', cancel_reason = ? WHERE id = ?" . (is_admin() ? '' : ' AND created_by = ?');
+      $sql = "UPDATE letters SET status = 'cancelled', cancel_reason = ? WHERE id = ? AND status <> 'cancelled'" . (is_admin() ? '' : ' AND created_by = ?');
       $p = [trim((string)($a['p_reason'] ?? '')) ?: null, (int)($a['p_id'] ?? 0)]; if (!is_admin()) $p[] = me_id();
-      if (!q($sql, $p)->rowCount()) throw new ApiError('ยกเลิกได้เฉพาะเลขที่ตนเองออก (หรือผู้ดูแลระบบ)');
+      if (!q($sql, $p)->rowCount()) throw new ApiError('ยกเลิกได้เฉพาะเลขที่ตนเองออก (หรือผู้ดูแลระบบ) และยังไม่ถูกยกเลิก');
+      return null;
+    }
+    case 'restore_letter': { // นำเลขที่ยกเลิกกลับมาใช้ — same rules as public.restore_letter (neon/01_schema.sql)
+      require_envelope();
+      $t = function ($k) use ($a) { $v = trim((string)($a[$k] ?? '')); return $v === '' ? null : $v; };
+      if (!$t('p_name')) throw new ApiError('กรุณากรอกชื่อผู้รับ');
+      $set = "status = 'issued', print_count = 0, printed_at = NULL, recipient_name = ?, recipient_address = ?, recipient_amphur = ?, recipient_province = ?, recipient_postcode = ?, subject = ?, urgency = COALESCE(?, urgency)";
+      $p = [$t('p_name'), $t('p_address'), $t('p_amphur'), $t('p_province'), $t('p_postcode'), $t('p_subject'), $t('p_urgency')];
+      if (!empty($a['p_customer_id'])) {
+        $cu = q_one('SELECT id, code FROM customers WHERE id = ?', [(int)$a['p_customer_id']]);
+        if (!$cu) throw new ApiError('ไม่พบข้อมูลผู้รับที่เลือก');
+        $set .= ', customer_id = ?, recipient_code = ?'; $p[] = (int)$cu['id']; $p[] = $cu['code'];
+      }
+      $p[] = (int)($a['p_id'] ?? 0); if (!is_admin()) $p[] = me_id();
+      $n = q("UPDATE letters SET $set WHERE id = ? AND status = 'cancelled' AND cancel_final = 0" . (is_admin() ? '' : ' AND created_by = ?'), $p)->rowCount();
+      if (!$n) throw new ApiError('นำกลับมาใช้ได้เฉพาะเลขที่ตนเองออก (หรือผู้ดูแลระบบ) ที่ยกเลิกไว้และยังไม่ได้ยกเลิกถาวร');
+      return null;
+    }
+    case 'cancel_letter_final': { // ยกเลิกถาวร — the number can never be put back into use
+      require_envelope();
+      $p = [(int)($a['p_id'] ?? 0)]; if (!is_admin()) $p[] = me_id();
+      $n = q("UPDATE letters SET cancel_final = 1 WHERE id = ? AND status = 'cancelled' AND cancel_final = 0" . (is_admin() ? '' : ' AND created_by = ?'), $p)->rowCount();
+      if (!$n) throw new ApiError('ยกเลิกถาวรได้เฉพาะเลขที่ตนเองออก (หรือผู้ดูแลระบบ) ที่ยกเลิกไว้แล้ว');
       return null;
     }
     case 'update_letter': {

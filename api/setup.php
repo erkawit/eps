@@ -20,6 +20,7 @@ const LATER_COLUMNS = [
   ['settings', 'dispatch_org', 'VARCHAR(255) NULL'],
   ['settings', 'dispatch_post', "VARCHAR(255) DEFAULT 'ปท.อุดรธานี 41000'"],
   ['letters', 'recipient_code', 'VARCHAR(50) NULL'],
+  ['letters', 'cancel_final', 'TINYINT(1) NOT NULL DEFAULT 0'],
 ];
 /** Tables added in later versions — created from database/schema.sql when missing. */
 const LATER_TABLES = ['user_signatures', 'dispatches', 'dispatch_items', 'dispatch_logs'];
