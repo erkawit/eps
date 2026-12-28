@@ -114,6 +114,7 @@ CREATE TABLE IF NOT EXISTS letters (
   print_count        INT NOT NULL DEFAULT 0,
   printed_at         DATETIME(3) NULL,
   cancel_reason      VARCHAR(1000),
+  cancel_final       TINYINT(1) NOT NULL DEFAULT 0,
   created_by         CHAR(36) NULL,
   created_by_name    VARCHAR(255),
   created_at         DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),

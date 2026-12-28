@@ -42,6 +42,7 @@ function thaiError(e) {
   if (/Email not confirmed/i.test(m)) return 'บัญชียังไม่ได้รับการยืนยัน กรุณาติดต่อผู้ดูแลระบบให้อนุมัติ (หรือกดลิงก์ยืนยันในอีเมล)';
   if (/already registered|already been registered/i.test(m)) return 'อีเมลนี้มีผู้ใช้งานแล้ว';
   if (/Password should be/i.test(m)) return 'รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร';
+  if (/function public\.\w+\(.*does not exist/i.test(m)) return 'ฐานข้อมูลยังไม่ได้อัปเดต — ให้ผู้ดูแลรันไฟล์ neon/01_schema.sql ใน Neon → SQL Editor อีกครั้ง (ข้อมูลเดิมไม่หาย)';
   if (/duplicate key/i.test(m)) return 'ข้อมูลซ้ำกับที่มีอยู่แล้ว';
   if (/foreign key/i.test(m)) return 'ลบไม่ได้ เนื่องจากข้อมูลนี้ถูกใช้งานอยู่';
   if (/row-level security|permission denied/i.test(m)) return 'ไม่มีสิทธิ์ดำเนินการนี้';
@@ -703,6 +704,7 @@ async function doIssue() {
       if (used.length) {
         return Swal.fire({ icon: 'error', title: 'เลขที่หนังสือซ้ำ', width: 620,
           html: `เลขต่อไปนี้ถูกใช้แล้วในปี ${n.year}:<div class="issued-list" style="margin-top:8px">${used.map((x) => `<div><b>${esc(x.doc_number)}</b>${esc(x.recipient_name)}${x.status === 'cancelled' ? ' <span class="muted">(ยกเลิก)</span>' : ''}</div>`).join('')}</div>
+            ${used.some((x) => x.status === 'cancelled') ? '<p class="muted" style="margin-top:10px">เลขที่ยกเลิกไว้ (ที่ไม่ใช่ยกเลิกถาวร) นำกลับมาใช้ได้ที่หน้า "ทะเบียน / พิมพ์ซอง" โดยกด ✎ แก้ไข</p>' : ''}
             <p style="margin-top:10px">กรุณาแก้เลขที่หนังสือ — เลขรันอัตโนมัติถัดไปคือ <b>${esc(b.prefix)}/${n.no}</b></p>` });
       }
     } catch { /* the server still refuses duplicates */ }
@@ -870,14 +872,14 @@ async function viewRegister() {
         <td class="num">${esc(r.doc_number)}${r.urgency !== 'ปกติ' ? ` <span class="badge b-urgent">${esc(r.urgency)}</span>` : ''}</td>
         <td>${fmtDate(r.created_at)}<div class="muted" style="font-size:13px">${fmtTime(r.created_at)}</div></td>
         <td><b>${esc(r.recipient_name)}</b><div class="muted" style="font-size:14px">${esc(areaLine(r.recipient_amphur, r.recipient_province))} ${esc(r.recipient_postcode || '')}</div></td>
-        <td>${esc(r.subject || '')}${r.cancel_reason ? `<div class="muted" style="font-size:13px">เหตุผลยกเลิก: ${esc(r.cancel_reason)}</div>` : ''}</td>
+        <td>${esc(r.subject || '')}${r.cancel_reason ? `<div class="muted" style="font-size:13px">${r.status === 'cancelled' ? 'เหตุผลยกเลิก' : 'นำเลขกลับมาใช้ · เคยยกเลิก'}: ${esc(r.cancel_reason)}</div>` : ''}</td>
         <td><span class="badge b-${r.envelope}">${ENVELOPES[r.envelope].label}</span></td>
         <td class="no-strike">${statusBadge(r)}</td>
         <td style="font-size:14px">${esc(r.created_by_name || '')}</td>
         <td class="actions no-strike">${r.status !== 'cancelled' ? `
           <button class="btn btn-sm btn-icon" data-act="print" title="พิมพ์ซองนี้">🖨️</button>
           <button class="btn btn-sm btn-icon" data-act="edit" title="แก้ไขชื่อ/ที่อยู่บนซอง">✎</button>
-          <button class="btn btn-sm btn-icon btn-danger" data-act="cancel" title="ยกเลิกเลข">✕</button>` : ''}</td>
+          <button class="btn btn-sm btn-icon btn-danger" data-act="cancel" title="ยกเลิกเลข">✕</button>` : r.cancel_final ? '' : cancelledActions(r)}</td>
       </tr>`).join('') : '<tr><td colspan="9" class="empty">ไม่พบรายการในช่วงวันที่เลือก</td></tr>';
     const selectable = R.rows.filter((r) => r.status !== 'cancelled');
     $('#r-all').checked = selectable.length > 0 && selectable.every((r) => R.selected.has(r.id));
@@ -907,6 +909,8 @@ async function viewRegister() {
     if (act === 'print') { await printLetters([r], R.envelope); return reload(); }
     if (act === 'edit') { if (await editLetter(r)) reload(); return; }
     if (act === 'cancel') { if (await cancelLetter(r)) reload(); return; }
+    if (act === 'restore') { if (await restoreLetter(r)) reload(); return; }
+    if (act === 'final') { if (await cancelLetterFinal(r)) reload(); return; }
     if (r.status === 'cancelled') return;
     R.selected.has(r.id) ? R.selected.delete(r.id) : R.selected.add(r.id);
     paint();
@@ -916,12 +920,20 @@ async function viewRegister() {
 
 const statusBadge = (r) => r.status === 'printed'
   ? `<span class="badge b-printed">พิมพ์แล้ว${r.print_count > 1 ? ` ×${r.print_count}` : ''}</span>`
-  : r.status === 'cancelled' ? '<span class="badge b-cancelled">ยกเลิก</span>' : '<span class="badge b-issued">รอพิมพ์</span>';
+  : r.status === 'cancelled' ? `<span class="badge b-cancelled">${r.cancel_final ? 'ยกเลิกถาวร' : 'ยกเลิก'}</span>` : '<span class="badge b-issued">รอพิมพ์</span>';
+
+/** Buttons of a cancelled number: edit = put it back into use, or cancel it for good (issuer / admin only, like cancelling). */
+function cancelledActions(r) {
+  const mine = isAdmin() || r.created_by === S.profile.id;
+  const attr = (title) => (mine ? `title="${title}"` : 'disabled title="เฉพาะผู้ออกเลขหรือผู้ดูแลระบบ"');
+  return `<button class="btn btn-sm" data-act="restore" ${attr('แก้ไขและนำเลขนี้กลับมาใช้')}>✎ แก้ไข</button>
+          <button class="btn btn-sm btn-danger" data-act="final" ${attr('ยกเลิกถาวร นำเลขกลับมาใช้อีกไม่ได้')}>ยกเลิกถาวร</button>`;
+}
 
 async function cancelLetter(r) {
   const res = await Swal.fire({
     icon: 'warning', title: `ยกเลิกเลข ${r.doc_number}?`, input: 'text', inputLabel: 'เหตุผลการยกเลิก',
-    inputPlaceholder: 'เช่น ออกเลขผิด / ไม่ได้ส่งหนังสือ', showCancelButton: true,
+    inputPlaceholder: 'เช่น ออกเลขผิด / ไม่ได้ส่งหนังสือ', footer: 'เลขที่ยกเลิกยังกด "แก้ไข" เพื่อนำกลับมาใช้ได้ จนกว่าจะกด "ยกเลิกถาวร"', showCancelButton: true,
     confirmButtonText: 'ยกเลิกเลขนี้', cancelButtonText: 'ปิด', confirmButtonColor: '#c0392b', reverseButtons: true,
     inputValidator: (v) => (!v.trim() ? 'กรุณาระบุเหตุผล' : undefined),
   });
@@ -929,10 +941,45 @@ async function cancelLetter(r) {
   try { await must(S.sb.rpc('cancel_letter', { p_id: r.id, p_reason: res.value })); ok('ยกเลิกเลขแล้ว'); return true; } catch (e) { fail(e); return false; }
 }
 
-async function editLetter(r) {
+/** ยกเลิกถาวร — cannot be undone. */
+async function cancelLetterFinal(r) {
+  const go = await ask(`ยกเลิกเลข ${esc(r.doc_number)} ถาวร?`, 'เมื่อยืนยันแล้วจะ<b>แก้ไขหรือนำเลขนี้กลับมาใช้อีกไม่ได้</b>',
+    { icon: 'warning', confirmButtonText: 'ยืนยันยกเลิกถาวร', cancelButtonText: 'ปิด', confirmButtonColor: '#c0392b' });
+  if (!go) return false;
+  try { await must(S.sb.rpc('cancel_letter_final', { p_id: r.id })); ok('ยกเลิกเลขถาวรแล้ว'); return true; } catch (e) { fail(e); return false; }
+}
+
+/** Cancelled number → edit form → confirm: put it back into use, or cancel it for good. */
+async function restoreLetter(r) {
+  const d = await letterForm(r, true);
+  if (!d) return false;
   const res = await Swal.fire({
-    title: `แก้ไขข้อมูลบนซอง ${r.doc_number}`, width: 680, focusConfirm: false,
+    icon: 'question', title: `นำเลข ${esc(r.doc_number)} กลับมาใช้ใหม่หรือไม่?`, width: 620,
+    html: `ผู้รับ: <b>${esc(d.p_name)}</b>${d.p_subject ? `<br>เรื่อง: ${esc(d.p_subject)}` : ''}
+      <p class="muted" style="margin:10px 0 0;font-size:14px">นำกลับมาใช้: สถานะเป็น "รอพิมพ์" เลขที่และวันที่ออกเลขคงเดิม<br>ไม่ใช้งานต่อ: กด "ยกเลิกถาวร"</p>`,
+    showCancelButton: true, showDenyButton: true, reverseButtons: true,
+    confirmButtonText: 'ยืนยันนำกลับมาใช้', denyButtonText: 'ยกเลิกถาวร', cancelButtonText: 'ปิด',
+  });
+  if (res.isDenied) return cancelLetterFinal(r);
+  if (!res.isConfirmed) return false;
+  try { await must(S.sb.rpc('restore_letter', d)); ok('นำเลขกลับมาใช้แล้ว'); return true; } catch (e) { fail(e); return false; }
+}
+
+async function editLetter(r) {
+  const d = await letterForm(r);
+  if (!d) return false;
+  try { await must(S.sb.rpc('update_letter', d)); ok('บันทึกแล้ว'); return true; } catch (e) { fail(e); return false; }
+}
+
+/** Form for the text on one envelope → rpc arguments, or null. restore = a cancelled number: another recipient may be picked. */
+async function letterForm(r, restore = false) {
+  let picked = null; // customer chosen from the list (restore only)
+  const res = await Swal.fire({
+    title: `${restore ? 'แก้ไขเพื่อนำเลขกลับมาใช้' : 'แก้ไขข้อมูลบนซอง'} ${esc(r.doc_number)}`, width: 680, focusConfirm: false,
     html: `<div class="swal-form">
+      ${restore ? `<div class="full"><label>เปลี่ยนเป็นผู้รับรายอื่น (ถ้ามี)<input id="e-cus" placeholder="ค้นหา ชื่อ / หน่วยงาน / รหัสผู้รับ แล้วคลิกเลือก" autocomplete="off"></label>
+        <div class="pick-list hidden" id="e-cus-list" style="max-height:200px;margin-top:6px"></div>
+        <p class="muted" style="margin:4px 0 0;font-size:14px">บาร์โค้ดผู้รับบนซอง: <b id="e-code">${esc(r.recipient_code || '-')}</b></p></div>` : ''}
       <label class="full">ผู้รับ<input id="e-name" value="${esc(r.recipient_name)}"></label>
       <label class="full">ที่อยู่<textarea id="e-address" rows="2">${esc(r.recipient_address || '')}</textarea></label>
       <label>อำเภอ / เขต<input id="e-amphur" value="${esc(r.recipient_amphur || '')}"></label>
@@ -941,22 +988,44 @@ async function editLetter(r) {
       <label>ชั้นความเร็ว<select id="e-urgency">${URGENCY.map((u) => opt(u, u, r.urgency)).join('')}</select></label>
       <label class="full">เรื่อง<input id="e-subject" value="${esc(r.subject || '')}"></label>
       <p class="full muted" style="margin:0;font-size:14px">แก้ไขเฉพาะข้อมูลบนซองฉบับนี้ (ไม่กระทบข้อมูลผู้รับหลัก) เลขที่หนังสือไม่เปลี่ยน</p></div>`,
-    showCancelButton: true, confirmButtonText: 'บันทึก', cancelButtonText: 'ยกเลิก', reverseButtons: true,
+    showCancelButton: true, confirmButtonText: restore ? 'ถัดไป' : 'บันทึก', cancelButtonText: restore ? 'ปิด' : 'ยกเลิก', reverseButtons: true,
+    willOpen: () => { // before the form is shown, so the first keystroke is never missed
+      if (!restore) return;
+      const box = $('#e-cus-list'); let rows = [];
+      $('#e-cus').addEventListener('input', debounce(async () => {
+        const inp = $('#e-cus'); if (!inp) return; // the form was closed
+        const t = inp.value.trim();
+        box.classList.toggle('hidden', !t); if (!t) return;
+        try {
+          const found = await searchCustomers(t);
+          if ($('#e-cus')?.value.trim() !== t) return; // typed further meanwhile
+          rows = found;
+          box.innerHTML = rows.length ? rows.map((c) => `<div class="pick-item" data-id="${c.id}"><div class="grow"><div class="name">${esc(fullName(c))}</div>
+            <div class="sub">${esc([c.address, areaLine(c.amphur, provName(c.province_id)), c.postcode].filter(Boolean).join(' '))}</div></div><span class="code">${esc(c.code || '')}</span></div>`).join('') : '<div class="empty">ไม่พบข้อมูล</div>';
+        } catch (e) { box.innerHTML = `<div class="empty">${esc(thaiError(e))}</div>`; }
+      }));
+      box.addEventListener('click', (e) => {
+        const c = rows.find((x) => x.id === Number(e.target.closest('.pick-item')?.dataset.id)); if (!c) return;
+        picked = c;
+        const prov = provName(c.province_id);
+        $('#e-name').value = fullName(c); $('#e-address').value = c.address || ''; $('#e-amphur').value = c.amphur || '';
+        $('#e-province').value = prov === '-' ? '' : prov; $('#e-postcode').value = c.postcode || '';
+        $('#e-code').textContent = c.code || '-';
+        $('#e-cus').value = ''; box.classList.add('hidden');
+      });
+    },
     preConfirm: () => {
       const d = {
         p_id: r.id, p_name: val('e-name'), p_address: val('e-address'), p_amphur: val('e-amphur'),
         p_province: val('e-province'), p_postcode: val('e-postcode'), p_subject: val('e-subject'), p_urgency: val('e-urgency'),
       };
+      if (picked) d.p_customer_id = picked.id;
       if (!d.p_name) return Swal.showValidationMessage('กรุณากรอกชื่อผู้รับ');
       if (d.p_postcode && !/^\d{5}$/.test(d.p_postcode)) return Swal.showValidationMessage('รหัสไปรษณีย์ต้องเป็นตัวเลข 5 หลัก');
       return d;
     },
   });
-  if (!res.isConfirmed) return false;
-  try {
-    await must(S.sb.rpc('update_letter', res.value));
-    ok('บันทึกแล้ว'); return true;
-  } catch (e) { fail(e); return false; }
+  return res.isConfirmed ? res.value : null;
 }
 
 // ---------------------------------------------------------------------

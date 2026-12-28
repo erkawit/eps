@@ -138,6 +138,8 @@ create table if not exists public.letters (
 );
 -- customer code (CUS...) printed as a barcode under the recipient postcode
 alter table public.letters add column if not exists recipient_code text;
+-- false = a cancelled number may still be re-used (restore_letter), true = cancelled for good
+alter table public.letters add column if not exists cancel_final boolean not null default false;
 update public.letters l set recipient_code = c.code
   from public.customers c where c.id = l.customer_id and l.recipient_code is null and c.code is not null;
 create index if not exists letters_created_idx on public.letters (created_at desc);
@@ -441,8 +443,45 @@ returns void language plpgsql security definer set search_path = public as $$
 begin
   if not public.is_envelope_user() then raise exception 'ไม่มีสิทธิ์ใช้งานระบบพิมพ์ซอง'; end if;
   update public.letters set status = 'cancelled', cancel_reason = nullif(trim(p_reason),'')
-   where id = p_id and (created_by = auth.uid() or public.is_admin());
-  if not found then raise exception 'ยกเลิกได้เฉพาะเลขที่ตนเองออก (หรือผู้ดูแลระบบ)'; end if;
+   where id = p_id and status <> 'cancelled' and (created_by = auth.uid() or public.is_admin());
+  if not found then raise exception 'ยกเลิกได้เฉพาะเลขที่ตนเองออก (หรือผู้ดูแลระบบ) และยังไม่ถูกยกเลิก'; end if;
+end $$;
+
+-- put a cancelled number back into use with new envelope data (same number, same issue date).
+-- p_customer_id = the recipient picked from the list (barcode follows it), null = keep the old one.
+-- cancel_reason is kept so the register still shows that the number was once cancelled.
+create or replace function public.restore_letter(
+  p_id bigint, p_name text, p_address text, p_amphur text, p_province text,
+  p_postcode text, p_subject text, p_urgency text, p_customer_id bigint default null
+) returns void language plpgsql security definer set search_path = public as $$
+declare v_code text;
+begin
+  if not public.is_envelope_user() then raise exception 'ไม่มีสิทธิ์ใช้งานระบบพิมพ์ซอง'; end if;
+  if coalesce(trim(p_name),'') = '' then raise exception 'กรุณากรอกชื่อผู้รับ'; end if;
+  if p_customer_id is not null then
+    select code into v_code from public.customers where id = p_customer_id;
+    if not found then raise exception 'ไม่พบข้อมูลผู้รับที่เลือก'; end if;
+  end if;
+  update public.letters set
+    status = 'issued', print_count = 0, printed_at = null,
+    customer_id = coalesce(p_customer_id, customer_id),
+    recipient_code = case when p_customer_id is null then recipient_code else v_code end,
+    recipient_name = trim(p_name), recipient_address = nullif(trim(p_address),''),
+    recipient_amphur = nullif(trim(p_amphur),''), recipient_province = nullif(trim(p_province),''),
+    recipient_postcode = nullif(trim(p_postcode),''), subject = nullif(trim(p_subject),''),
+    urgency = coalesce(nullif(p_urgency,''), urgency)
+  where id = p_id and status = 'cancelled' and not cancel_final and (created_by = auth.uid() or public.is_admin());
+  if not found then raise exception 'นำกลับมาใช้ได้เฉพาะเลขที่ตนเองออก (หรือผู้ดูแลระบบ) ที่ยกเลิกไว้และยังไม่ได้ยกเลิกถาวร'; end if;
+end $$;
+
+-- cancel for good: the number can never be put back into use
+create or replace function public.cancel_letter_final(p_id bigint)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_envelope_user() then raise exception 'ไม่มีสิทธิ์ใช้งานระบบพิมพ์ซอง'; end if;
+  update public.letters set cancel_final = true
+   where id = p_id and status = 'cancelled' and not cancel_final and (created_by = auth.uid() or public.is_admin());
+  if not found then raise exception 'ยกเลิกถาวรได้เฉพาะเลขที่ตนเองออก (หรือผู้ดูแลระบบ) ที่ยกเลิกไว้แล้ว'; end if;
 end $$;
 
 -- postal permit number (ใบอนุญาตที่ ..../....) — any envelope user may change it
@@ -579,6 +618,8 @@ grant execute on function public.issue_letters(int, bigint[], text, text, text, 
 grant execute on function public.set_permit(text, text) to authenticated;
 grant execute on function public.mark_printed(bigint[], text) to authenticated;
 grant execute on function public.cancel_letter(bigint, text) to authenticated;
+grant execute on function public.restore_letter(bigint, text, text, text, text, text, text, text, bigint) to authenticated;
+grant execute on function public.cancel_letter_final(bigint) to authenticated;
 grant execute on function public.update_letter(bigint, text, text, text, text, text, text, text) to authenticated;
 grant execute on function public.print_report(text, date, date) to authenticated;
 grant execute on function public.print_report_items(date, date, text) to authenticated;
